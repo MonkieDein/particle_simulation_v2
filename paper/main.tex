@@ -1,0 +1,574 @@
+\pdfoutput=1
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=0.95in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks=true,linkcolor=blue!65!black,citecolor=teal!70!black,urlcolor=blue!70!black]{hyperref}
+
+\newtheorem{remark}{Remark}
+
+\newcommand{\vecb}[1]{\mathbf{#1}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Prob}{\mathbb{P}}
+\newcommand{\tg}{T_g}
+\newcommand{\trxn}{T_{\mathrm{rxn}}}
+\newcommand{\wpf}{w_p}
+\newcommand{\dmon}{D_{\mathrm{mon}}}
+\newcommand{\drad}{D_{\mathrm{rad}}}
+\newcommand{\mindepth}{r_{\min}}
+\newcommand{\rwall}{R_{\mathrm{wall}}}
+\newcommand{\lstep}{\ell_{\mathrm{RMS}}}
+
+\title{\textbf{High-Performance 3D Monte Carlo Reaction--Diffusion Simulation of Oligomeric Radicals in Multi-Layer Concentric Polymer Latex Particles}}
+
+\author{
+  Jia Lin Hau\thanks{E-mail: \href{mailto:jialin.hau@gmail.com}{jialin.hau@gmail.com}. Source code: \url{https://github.com/MonkieDein/particle_simulation_v2}. Interactive Web Demo: \url{https://monkiedein.github.io/particle_simulation_v2/}.}
+}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+In multi-stage seeded emulsion polymerization, the final morphology of composite polymer latex particles---ranging from crisp core--shell structures to inverted or occluded domains---is frequently governed by reaction--diffusion kinetics rather than equilibrium thermodynamics. Predicting how deeply newly entered oligomeric radicals penetrate across spatially heterogeneous rubbery and glassy shells requires resolving sharp multi-order-of-magnitude diffusivity cliffs without allowing discrete random-walk steps to tunnel across thin barriers. We present the complete mathematical formulation, numerical algorithms, and software architecture of \texttt{ParticleSimEngine} (v2), a three-dimensional Monte Carlo reaction--diffusion simulator for arbitrary $L$-layer concentric latex particles. The physics model couples a four-regime piecewise-linear free-volume monomer diffusivity correlation, chain-length-dependent oligomer scaling ($\drad = \dmon\,z^{-(0.5+1.75\wpf)}$), Arrhenius propagation kinetics with either per-layer local hazard integration or global schedules, and optional Fox-equation monomer plasticization ($T_{g,\mathrm{mon}} = -106.0\,^\circ\mathrm{C}$). Numerically, each discrete Brownian step is decomposed via exact analytical ray--sphere intersections across all concentric shell boundaries with mid-step diffusivity-ratio velocity rescaling ($\vecb{v}' = \sqrt{D_{\mathrm{new}}/D_{\mathrm{old}}}\,\vecb{v}$) and exact chord-to-origin distance minimization. Implemented as an allocation-free, multi-threaded Julia kernel paired with a zero-dependency local HTTP server and a line-by-line browser JavaScript fallback, the simulator achieves a $21$--$22\times$ speedup on 16 CPU threads over V8 JavaScript ($43.1\,\mathrm{ms}$ for $10^6$ multi-layer 3D radical-steps). We verify physical self-consistency against the Einstein--Smoluchowski root-mean-square speed $\sqrt{6D/\tau}$ ($<0.6\%$ error across an $870\times$ diffusivity barrier), establish cross-engine statistical equivalence between Julia and JavaScript ($D_{\mathrm{KS}} = 0.0088 < 0.0192$ at $p=0.05$), quantify a $\Delta\wpf \approx 0.06$ plasticization shift in core--shell trapping thresholds, and characterize a fundamental discrete-chord overestimation bias in extreme-value penetration depth ($\mindepth$) contrasted with the rapid convergence of final radial distributions and layer residence times.
+\end{abstract}
+
+\noindent\textbf{Keywords:} Monte Carlo simulation; reaction--diffusion; polymer latex particles; core--shell morphology; glass transition; ray--sphere intersection; Julia; Brownian motion.
+
+\section{Introduction}
+\label{sec:intro}
+
+Multi-stage emulsion polymerization is widely used to synthesize structured polymer colloids---often termed core--shell, multi-layer, or ``onion-like'' latex particles---for waterborne coatings, impact modifiers, adhesives, and specialty functional materials~\citep{gilbert1995,sundberg2003,stubbs2008}. When a second-stage monomer is polymerized in the presence of pre-formed seed particles, aqueous-phase oligomeric radicals enter the particle at its outer surface ($r \approx R_p$) and simultaneously undergo thermal Brownian diffusion and free-radical propagation. As each oligomeric radical adds monomer units, its chain length $z$ grows and its translational mobility drops precipitously~\citep{griffiths1998}. Whether the newly formed polymer remains confined to the outer region (favoring a kinetically trapped core--shell architecture) or penetrates deeply into the seed interior depends critically on the competition between diffusive transport and chain-growth immobilization~\citep{karlsson2003,stubbs2008}.
+
+In multi-layer particles, this competition is strongly modulated by radial variations in both polymer glass transition temperature ($\tg$) and polymer weight fraction ($\wpf$). A layer operating well above its glass transition ($\trxn \gg \tg$) behaves as a rubbery, high-mobility medium, whereas a layer with $\tg > \trxn$ and high $\wpf$ exhibits a sharp ``diffusivity cliff'' in which monomer and radical diffusivities fall by two to six orders of magnitude~\citep{karlsson2003,tsavalas2010}. Furthermore, unreacted liquid monomer acts as an internal plasticizer that depresses the effective glass transition temperature of each shell according to free-volume or Fox mixing rules~\citep{fox1956,tsavalas2010}.
+
+Simulating oligomeric radical transport across concentric layers with steep, discontinuous diffusivity jumps presents two practical challenges:
+\begin{enumerate}
+  \item \textbf{Numerical barrier tunneling:} In naive fixed-step Euler--Maruyama Brownian dynamics~\citep{higham2001}, a single displacement step $\Delta\vecb{p} = \vecb{v}\tau$ originating in a fast rubbery shell can leap completely across a $2$--$4\,\mathrm{nm}$ glassy shell without sampling the slow interior dynamics.
+  \item \textbf{Computational throughput and usability:} Gathering smooth penetration histograms, radial dwell-time profiles, and quantile bands across $10^4$--$10^5$ radicals and $10^3$--$10^5$ time steps requires millions to billions of 3D boundary checks. Legacy single-threaded implementations often require minutes per configuration, discouraging interactive parameter exploration.
+\end{enumerate}
+
+To address both challenges, we developed \texttt{ParticleSimEngine} (v2)~\citep{lin2026repo}, an open-source, zero-third-party-dependency 3D Monte Carlo simulator combining:
+\begin{itemize}
+  \item \textbf{Exact multi-layer sub-stepping:} Analytical ray--sphere intersections against every concentric shell interface inside each time step $\tau$, coupled with mid-step velocity rescaling across diffusivity discontinuities.
+  \item \textbf{Modular polymer physics:} Arbitrary $L$-layer architectures with independent radii, $\tg$, and piecewise-linear conversion ramps $\wpf(t)$, coupled to a four-regime monomer free-volume diffusivity model, chain-length oligomer scaling, Arrhenius propagation (per-layer local or global), and optional Fox-equation monomer plasticization.
+  \item \textbf{Dual-engine architecture:} An allocation-free, multi-threaded Julia kernel~\citep{bezanson2017} (\texttt{code/\allowbreak fastSim.jl}) delivering interactive sub-$50\,\mathrm{ms}$ solves, paired with a standalone vanilla JavaScript port (\texttt{ui/\allowbreak sim\_fallback.js}) that runs directly in web browsers with zero installation, plus a web dashboard featuring explicit step-cap resolution diagnostics and one-click script/data export.
+\end{itemize}
+
+This paper documents the exact mathematical equations, discretization techniques, and algorithmic safeguards implemented in \texttt{ParticleSimEngine} (v2), ensuring one-to-one correspondence between theory and code. We further provide rigorous verification benchmarks, a quantitative study of glassy-barrier trapping and Fox plasticization, and a detailed convergence analysis clarifying why extreme-value penetration depth ($\mindepth$) converges much more slowly with time-step refinement than final radial distributions and layer residence times.
+
+\section{Physical and Mathematical Formulation}
+\label{sec:model}
+
+\subsection{Concentric Multi-Layer Particle Geometry}
+\label{sec:geometry}
+
+A spherical latex particle of outer radius $R_p > 0$ (in nanometers) is partitioned into $L \ge 1$ concentric regions indexed from the innermost core ($\ell = 1$) to the outermost shell ($\ell = L$) by strictly increasing radii:
+\begin{equation}
+  0 = R_0 < R_1 < R_2 < \dots < R_L = R_p.
+  \label{eq:radii}
+\end{equation}
+Layer $\ell \in \{1,\dots,L\}$ occupies the spherical shell $\Omega_\ell = \{ \vecb{p} \in \R^3 : R_{\ell-1} \le \|\vecb{p}\|_2 < R_\ell \}$ (with $\Omega_L$ closed at $R_L$). Each layer is specified by a tuple $(R_{\ell-1}, R_\ell, T_{g,\ell}, w_{p,\ell}^{\mathrm{init}}, w_{p,\ell}^{\mathrm{end}})$, where $T_{g,\ell}$ is its polymer glass transition temperature ($^\circ\mathrm{C}$) and $w_{p,\ell}^{\mathrm{init}}, w_{p,\ell}^{\mathrm{end}} \in [0, 1]$ bound its polymer weight fraction trajectory.
+
+For systematic parametric designs, the interactive builder supports automatic $L$-layer generation given core radius $R_1$ and total radius $R_p$ under two spacing rules:
+\begin{align}
+  R_k^{\mathrm{eq\text{-}vol}} &= \left[ R_1^3 + \frac{k-1}{L-1}\left(R_p^3 - R_1^3\right) \right]^{1/3}, \quad k = 1,\dots,L, \label{eq:eqvol}\\
+  R_k^{\mathrm{eq\text{-}thick}} &= R_1 + \frac{k-1}{L-1}\left(R_p - R_1\right), \quad k = 1,\dots,L. \label{eq:eqthick}
+\end{align}
+Equal-volume spacing~\eqref{eq:eqvol} mirrors staged semi-batch monomer feeds in which each synthesis stage deposits an equal mass of polymer, producing progressively thinner outer shells.
+
+Each diffusing oligomeric radical has an effective spherical exclusion radius $r_{\mathrm{rad}} \ge 0$ (clamped in code to $r_{\mathrm{rad}} \le 0.45\,R_p$ to guarantee non-degenerate interior volume). Consequently, the radical center-of-mass is confined to the reflecting outer boundary sphere of radius
+\begin{equation}
+  \rwall = \max\!\left(10^{-9},\, R_p - r_{\mathrm{rad}}\right).
+  \label{eq:rwall}
+\end{equation}
+
+\subsection{Time-Dependent Conversion and Fox-Equation Plasticization}
+\label{sec:fox}
+
+Over a macroscopic reaction conversion window $[t_{\mathrm{start}}, t_{\mathrm{end}}]$ (in seconds, with default $t_{\mathrm{start}} = 0\,\mathrm{s}$, $t_{\mathrm{end}} = 1800\,\mathrm{s}$), the polymer weight fraction in layer $\ell$ evolves piecewise linearly:
+\begin{equation}
+  w_{p,\ell}(t) =
+  \begin{cases}
+    w_{p,\ell}^{\mathrm{init}}, & t \le t_{\mathrm{start}} \text{ or } t_{\mathrm{end}} \le t_{\mathrm{start}},\\[4pt]
+    w_{p,\ell}^{\mathrm{init}} + \left(w_{p,\ell}^{\mathrm{end}} - w_{p,\ell}^{\mathrm{init}}\right)\dfrac{t - t_{\mathrm{start}}}{t_{\mathrm{end}} - t_{\mathrm{start}}}, & t_{\mathrm{start}} < t < t_{\mathrm{end}},\\[6pt]
+    w_{p,\ell}^{\mathrm{end}}, & t \ge t_{\mathrm{end}}.
+  \end{cases}
+  \label{eq:wpramp}
+\end{equation}
+
+When monomer plasticization is enabled (\texttt{use\_fox\_tg = true}), the effective glass transition temperature of layer $\ell$ is depressed dynamically by the unreacted monomer mass fraction $1 - w_{p,\ell}(t)$ via the binary Fox equation~\citep{fox1956} evaluated in absolute temperature (Kelvin, $T[\mathrm{K}] = T[^\circ\mathrm{C}] + 273.15$):
+\begin{equation}
+  \frac{1}{T_{g,\ell}^{\mathrm{eff}}(t) + 273.15}
+  = \frac{w_{p,\ell}(t)}{T_{g,\ell} + 273.15}
+  + \frac{1 - w_{p,\ell}(t)}{T_{g,\mathrm{mon}} + 273.15}.
+  \label{eq:fox}
+\end{equation}
+Here $T_{g,\mathrm{mon}}$ is the glass transition temperature of the liquid monomer, defaulting to $T_{g,\mathrm{mon}} = -106.0\,^\circ\mathrm{C}$ ($167.15\,\mathrm{K}$), the standard free-volume modeling value for liquid methyl methacrylate monomer~\citep{marten1979,achilias1992}. When \texttt{use\_fox\_tg = false}, $T_{g,\ell}^{\mathrm{eff}}(t) \equiv T_{g,\ell}$ directly, matching fixed-$\tg$ benchmark studies. In both cases, the thermal distance above or below the local glass transition is
+\begin{equation}
+  \Delta T_\ell(t) = \trxn - T_{g,\ell}^{\mathrm{eff}}(t),
+  \label{eq:deltaT}
+\end{equation}
+where $\Delta T_\ell > 0$ denotes a rubbery state and $\Delta T_\ell < 0$ denotes a glassy state.
+
+\subsection{Four-Regime Monomer Diffusivity and Oligomer Chain-Length Scaling}
+\label{sec:diffusion}
+
+The self-diffusion coefficient of monomer $\dmon$ inside a monomer-swollen polymer matrix is modeled by a continuous four-regime piecewise-linear free-volume correlation in $(\wpf, \Delta T)$. In $\mathrm{nm}^2\,\mathrm{s}^{-1}$,
+\begin{equation}
+  \log_{10}\dmon(\wpf, \Delta T) = \left(a_k(\Delta T) - b_k(\Delta T)\,\wpf\right) + 14.0,
+  \label{eq:logD}
+\end{equation}
+where $+14.0 = \log_{10}(10^{14})$ converts from $\mathrm{cm}^2\,\mathrm{s}^{-1}$ to $\mathrm{nm}^2\,\mathrm{s}^{-1}$, and the temperature-shifted intercepts and slopes for regimes $k \in \{1,2,3,4\}$ are
+\begin{equation}
+  a_k(\Delta T) = c_{1,k} + c_{3,k}\,\Delta T, \qquad
+  b_k(\Delta T) = c_{2,k} - c_{4,k}\,\Delta T,
+  \label{eq:ab}
+\end{equation}
+using the empirical coefficients listed in Table~\ref{tab:freevol}. The regime transition polymer weight fractions are determined analytically by pairwise intersections of adjacent linear branches:
+\begin{equation}
+  r_2 = \frac{a_1 - a_2}{b_1 - b_2}, \qquad
+  r_3 = \frac{a_2 - a_3}{b_2 - b_3}, \qquad
+  r_4 = \frac{a_3 - a_4}{b_3 - b_4}.
+  \label{eq:rbreaks}
+\end{equation}
+Regime $k = 1$ applies for $\wpf < r_2$, $k = 2$ for $r_2 \le \wpf < r_3$, $k = 3$ for $r_3 \le \wpf < r_4$, and $k = 4$ for $\wpf \ge r_4$. As illustrated in Figure~\ref{fig:geo_diff}(b), Regime~1 captures gentle dilution-controlled mobility at moderate $\wpf$, Regimes~2 and~3 reproduce the steep multi-decade glassy diffusivity cliff as free volume collapses ($\wpf \gtrsim 0.80$--$0.92$, shifting leftward as $\Delta T$ becomes negative), and Regime~4 provides a deep-glass floor slope.
+
+\begin{table}[t]
+  \centering
+  \caption{Empirical parameters of the four-regime piecewise-linear free-volume monomer diffusion correlation~\eqref{eq:logD}--\eqref{eq:ab} implemented in \texttt{code/fastSim.jl} and \texttt{ui/sim\_fallback.js}.}
+  \label{tab:freevol}
+  \begin{tabular}{@{}ccccc@{}}
+    \toprule
+    Regime $k$ & $c_{1,k}$ & $c_{2,k}$ & $c_{3,k}$ ($^\circ\mathrm{C}^{-1}$) & $c_{4,k}$ ($^\circ\mathrm{C}^{-1}$) \\
+    \midrule
+    1 (Rubbery / swollen)     & $-4.428$ & $1.842$   & $0.0$    & $8.12 \times 10^{-3}$ \\
+    2 (Transition onset)      & $26.0$   & $37.0$    & $0.0797$ & $0.0$ \\
+    3 (Glassy cliff)          & $159.0$  & $170.0$   & $0.3664$ & $0.0$ \\
+    4 (Deep glassy floor)     & $-13.7$  & $0.500$   & $0.0$    & $0.0$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Following empirical oligomer scaling in monomer-swollen polymer matrices~\citep{griffiths1998}, the translational diffusion coefficient $\drad$ ($\mathrm{nm}^2\,\mathrm{s}^{-1}$) of a radical of degree of polymerization (chain length) $z \in \mathbb{Z}_{\ge 1}$ is coupled to $\dmon$ and the local polymer weight fraction $\wpf$:
+\begin{equation}
+  \drad(\wpf, \Delta T, z) = \frac{\dmon(\wpf, \Delta T)}{z^{\,0.5 + 1.75\,\wpf}}.
+  \label{eq:drad}
+\end{equation}
+At $\wpf = 0$ (dilute limit), the exponent approaches the Rouse/Zimm scaling $z^{-0.5}$; as $\wpf \to 1$ (concentrated entangled melt), the exponent approaches $z^{-2.25}$, closely reflecting reptation scaling ($z^{-2}$)~\citep{griffiths1998}. Thus, chain growth from $z_0 = 4$ to $z = 44$ at $\wpf = 0.80$ reduces radical mobility by a factor of $(44/4)^{1.9} \approx 95\times$ even before accounting for conversion drift.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig1_geometry_diffusivity.pdf}
+  \caption{(a)~Schematic of the multi-layer concentric particle geometry ($0 = R_0 < R_1 < \dots < R_L = R_p$, exclusion wall $\rwall = R_p - r_{\mathrm{rad}}$) illustrating analytical ray--sphere interface crossing at fractional parameter $t^*$, mid-step velocity rescaling $\vecb{v}' = \sqrt{D_{\mathrm{new}}/D_{\mathrm{old}}}\,\vecb{v}$, exact chord closest approach $d_{\min}$ to the origin $\vecb{O}$, and outer-wall reflection. (b)~Four-regime monomer diffusivity $\log_{10}\dmon(\wpf,\Delta T)$ from~\eqref{eq:logD} showing the onset of the glassy cliff at high $\wpf$ and $\Delta T < 0$.}
+  \label{fig:geo_diff}
+\end{figure}
+
+\subsection{Arrhenius Propagation Kinetics and Local vs.\ Global Coupling}
+\label{sec:kinetics}
+
+Radical chain growth proceeds via bimolecular propagation with local monomer concentration. Assuming a bulk polymer/monomer mixture density of $\rho \approx 1.0\,\mathrm{g\,cm^{-3}}$ ($1000\,\mathrm{g\,L^{-1}}$), the local monomer molarity ($[M]$, in $\mathrm{mol\,L^{-1}}$) and Arrhenius propagation rate coefficient ($k_p$, in $\mathrm{L\,mol^{-1}\,s^{-1}}$) are
+\begin{equation}
+  [M](\wpf) = \frac{1 - \wpf}{M_w}\times 10^3, \qquad
+  k_p(\trxn) = A \exp\!\left(-\frac{E_a}{R_{\mathrm{gas}}\left(\trxn + 273.15\right)}\right),
+  \label{eq:kp}
+\end{equation}
+with gas constant $R_{\mathrm{gas}} = 8.314\,\mathrm{J\,mol^{-1}\,K^{-1}}$. Default kinetic parameters are $M_w = 142.2\,\mathrm{g\,mol^{-1}}$ ($n$-butyl methacrylate molar mass), $A = 2.673\times 10^6\,\mathrm{L\,mol^{-1}\,s^{-1}}$, and $E_a = 22.36\,\mathrm{kJ\,mol^{-1}}$ (IUPAC methacrylate benchmark values~\citep{beuermann1997,beuermann2000bma}), all user-configurable. The instantaneous mean time between successive monomer additions is
+\begin{equation}
+  \Delta t_p(\wpf, \trxn) =
+  \begin{cases}
+    \left(k_p(\trxn)\,[M](\wpf)\right)^{-1}, & \wpf < 1 - 10^{-12},\\
+    +\infty, & \wpf \ge 1 - 10^{-12}.
+  \end{cases}
+  \label{eq:dtprop}
+\end{equation}
+
+To define a consistent simulation horizon $T$ for $N_{\mathrm{prop}}$ propagation steps, the engine computes a reference outer-layer propagation schedule $\{t_1^{\mathrm{ref}},\dots,t_{N_{\mathrm{prop}}}^{\mathrm{ref}}\}$ iteratively from $t_0^{\mathrm{ref}} = 0$:
+\begin{equation}
+  t_k^{\mathrm{ref}} = t_{k-1}^{\mathrm{ref}} + \Delta t_p\!\left(w_{p,L}(t_{k-1}^{\mathrm{ref}}),\, \trxn\right),
+  \qquad T = t_{N_{\mathrm{prop}}}^{\mathrm{ref}}.
+  \label{eq:refsched}
+\end{equation}
+(If the outermost layer starts monomer-depleted with $w_{p,L}^{\mathrm{init}} \ge 1$, the horizon falls back to the minimum initial $\wpf$ across all layers so that $T > 0$.) Note that for $\wpf = 0.80$ and $\trxn = 70\,^\circ\mathrm{C}$, $\Delta t_p \approx 0.67\,\mathrm{ms}$, so adding $N_{\mathrm{prop}} = 40$ monomers spans $T \approx 26.96\,\mathrm{ms}$---reflecting the physical millisecond lifetime of a single growing oligomeric radical within a much longer macroscopic reactor conversion window ($t_{\mathrm{end}} = 1800\,\mathrm{s}$).
+
+Two propagation coupling modes are supported:
+\begin{itemize}
+  \item \textbf{Global Outer-Layer Schedule (\texttt{:global}):} Every radical increments $z \leftarrow z + 1$ deterministically at the precomputed times $t_k^{\mathrm{ref}}$ in~\eqref{eq:refsched}, reproducing legacy single-schedule latex diffusion models.
+  \item \textbf{Per-Layer Local Hazard Integration (\texttt{:local}, default):} Each radical integrates a dimensionless local propagation hazard $H(t)$ using the polymer weight fraction of its current layer $\ell(t)$:
+  \begin{equation}
+    H(t) = \int_{t_{\mathrm{last}}}^{t} \frac{ds}{\Delta t_p\!\left(w_{p,\ell(s)}(s),\, \trxn\right)},
+    \label{eq:hazard}
+  \end{equation}
+  triggering $z \leftarrow z + 1$ and resetting $H \leftarrow 0$ whenever $H$ reaches $1$ (up to $z - z_0 < N_{\mathrm{prop}}$). In particles with radial $\wpf$ gradients, radicals entering monomer-poor shells propagate more slowly than those in monomer-rich shells, capturing genuine reaction--diffusion feedback.
+\end{itemize}
+
+\begin{remark}[Sub-step hazard integration vs.\ left-endpoint schedule]
+Because~\eqref{eq:refsched} evaluates $w_{p,L}$ at the left endpoint $t_{k-1}^{\mathrm{ref}}$ of each propagation interval whereas \texttt{:local} mode re-evaluates $w_{p,\ell}(t)$ at every fine time step along an increasing ramp $w_{p,\ell}(t)$, the integrated hazard over $[0, T]$ on a uniform-$\wpf$ ramp equals $N_{\mathrm{prop}} - O(T / t_{\mathrm{end}})$. For the default 10-layer ramp ($T = 26.96\,\mathrm{ms}$, $t_{\mathrm{end}} = 1800\,\mathrm{s}$, $N_{\mathrm{prop}} = 40$), $\int_0^T dt/\Delta t_p \approx 39.9994 < 40$, so the 40th addition lies $\sim 0.4\,\mu\mathrm{s}$ beyond $T$ ($z_{\mathrm{final}} = 43$ rather than $44$). When $w_{p,\ell}^{\mathrm{init}} = w_{p,\ell}^{\mathrm{end}}$ (constant $\wpf$), the $+10^{-11}\tau$ endpoint tolerance ensures exact parity ($z_{\mathrm{final}} = z_0 + N_{\mathrm{prop}}$) between \texttt{:local} and \texttt{:global} modes.
+\end{remark}
+
+\section{Numerical Methods and Algorithmic Design}
+\label{sec:methods}
+
+\subsection{Time-Step Discretization, Adaptive Control, and Cap Override}
+\label{sec:timestep}
+
+The simulation interval $[0, T]$ is partitioned into $N_{\mathrm{steps}}$ uniform time steps of duration $\tau = T / N_{\mathrm{steps}}$. Two selection modes are provided:
+\begin{enumerate}
+  \item \textbf{Fixed Step Count (\texttt{:fixed\_steps}):} The user directly specifies $N_{\mathrm{steps}} \ge 10$.
+  \item \textbf{Adaptive Max Step Size (\texttt{:adaptive\_step}):} Given a target maximum initial step length $\ell_{\max}$ (in $\mathrm{nm}$) and confidence level $c \in (0.1, 0.9999)$ (default $c = 0.90$), the engine computes the maximum initial diffusivity $D_{\max} = \max_{1 \le \ell \le L} \drad(w_{p,\ell}^{\mathrm{init}}, \Delta T_\ell(0), z_0)$ and sets
+  \begin{equation}
+    \tau_{\mathrm{est}} = \left(\frac{\ell_{\max}}{z_{(1+c)/2}\,\sqrt{6 D_{\max}}}\right)^2, \qquad
+    N_{\mathrm{steps}}^{\mathrm{req}} = \left\lceil \frac{T}{\tau_{\mathrm{est}}} \right\rceil,
+    \label{eq:adaptive}
+  \end{equation}
+  where $z_{(1+c)/2} = \Phi^{-1}\!\left((1+c)/2\right)$ is the standard normal upper quantile computed to $< 1.15 \times 10^{-9}$ relative accuracy via Acklam's rational approximation~\citep{acklam2003} (avoiding any external statistics library dependency).
+\end{enumerate}
+
+\begin{remark}[Exact 3D $\chi_3$ tail probability of~\eqref{eq:adaptive}]
+Under isotropic 3D Gaussian Brownian steps $\Delta p_i \stackrel{\mathrm{i.i.d.}}{\sim} \mathcal{N}(0, 2 D_{\max}\tau)$ ($i\in\{x,y,z\}$), the squared Euclidean step length obeys $\|\Delta\vecb{p}\|_2^2 / (2 D_{\max}\tau) \sim \chi_3^2$ (a Maxwell--Boltzmann radial distribution with RMS radius $\lstep = \sqrt{6 D_{\max}\tau}$). Setting $\tau = \tau_{\mathrm{est}}$ in~\eqref{eq:adaptive} gives
+\begin{equation}
+  \Prob\!\left(\|\Delta\vecb{p}\|_2 \le \ell_{\max}\right)
+  = F_{\chi_3^2}\!\left(3\,z_{(1+c)/2}^2\right).
+\end{equation}
+At $c = 0.90$, $z_{0.95} = 1.64485$ yields $3 z_{0.95}^2 = 8.117$ and $F_{\chi_3^2}(8.117) \approx 0.956$, confirming that~\eqref{eq:adaptive} is a conservative upper bound guaranteeing that over $95.6\%$ of initial 3D steps remain below $\ell_{\max}$. Because $N_{\mathrm{steps}}^{\mathrm{req}} \propto D_{\max} T / \ell_{\max}^2$, halving $\ell_{\max}$ quadruples the step count.
+\end{remark}
+
+Because small adaptive step targets can request millions of steps, the engine defines a default safety cap of $N_{\mathrm{cap}} = 50{,}000$ steps (and a hard ceiling of $10^7$). Crucially, clamping is \emph{never silent}: in headless Julia calls, requesting $N_{\mathrm{steps}}^{\mathrm{req}} > N_{\mathrm{cap}}$ with \texttt{allow\_\allowbreak step\_\allowbreak override = false} emits a warning and records \texttt{steps\_\allowbreak were\_\allowbreak clamped = true} alongside \texttt{requested\_\allowbreak n\_\allowbreak steps} and the initial RMS step length $\ell_0 = \sqrt{6 D_{\max}\tau}$. In the Web UI, exceeding $N_{\mathrm{cap}}$ opens an interactive confirmation dialog comparing $\ell_0$ and calibrated runtime estimates for both capped and full-resolution execution, allowing researchers to override the cap whenever compute resources permit.
+
+\subsection{3D Brownian Velocity Sampling and Initialization}
+\label{sec:sampling}
+
+At the start of each time step $s \in \{1,\dots,N_{\mathrm{steps}}\}$, the local radical diffusivity $D = \drad(w_{p,\ell}(t_s),\,\allowbreak \Delta T_\ell(t_s),\, z)$ determines the per-axis Gaussian velocity standard deviation
+\begin{equation}
+  \sigma_x = \sqrt{\frac{2 D}{\tau}}.
+  \label{eq:sigmax}
+\end{equation}
+Over duration $\tau$, an unconstrained 3D displacement $\Delta\vecb{p} = \vecb{v}\tau$ with $v_x, v_y, v_z \stackrel{\mathrm{i.i.d.}}{\sim} \mathcal{N}(0, \sigma_x^2)$ satisfies the Einstein--Smoluchowski mean-squared displacement identity~\citep{einstein1905}:
+\begin{equation}
+  \E\!\left[\|\Delta\vecb{p}\|_2^2\right] = 3\,\sigma_x^2\,\tau^2 = 6 D \tau,
+  \qquad
+  v_{\mathrm{RMS}} = \sqrt{\E\!\left[\|\vecb{v}\|_2^2\right]} = \sqrt{\frac{6 D}{\tau}}.
+  \label{eq:einstein}
+\end{equation}
+The simulator supports three step-velocity update rules (\texttt{each\_step}):
+\begin{itemize}
+  \item \textbf{3D Gaussian Brownian (\texttt{:random}, default):} $\vecb{v} \sim \mathcal{N}(\vecb{0}, \sigma_x^2 \mathbf{I}_3)$.
+  \item \textbf{Constant RMS Speed (\texttt{:rand\_dir}):} $\vecb{v} = \sqrt{3}\,\sigma_x\,\hat{\vecb{u}}$, where $\hat{\vecb{u}}$ is drawn uniformly on the unit sphere $\mathbb{S}^2$ via $\phi = 2\pi U_1$, $\cos\theta = 2U_2 - 1$, $\hat{\vecb{u}} = (\sin\theta\cos\phi, \sin\theta\sin\phi, \cos\theta)$ for $U_1, U_2 \sim \mathcal{U}(0,1)$.
+  \item \textbf{Ballistic Between Collisions (\texttt{:ballistic}):} Preserves the previous unit heading $\vecb{v}/\|\vecb{v}\|_2$ while rescaling magnitude to $\sqrt{3}\,\sigma_x$, changing direction only upon outer-wall collisions.
+\end{itemize}
+
+Initial radical coordinates $\vecb{p}(0)$ are placed at $R_{\mathrm{init}} = \max(0, R_p - r_{\mathrm{rad}}(1 + 10^{-9}))$ under four selectable geometries (\texttt{init\_mode}): uniform random surface entry ($R_{\mathrm{init}}\hat{\vecb{u}}$), single-point entry $(-R_{\mathrm{init}}, 0, 0)$ (useful for visualizing 3D entry plumes), uniform volume seeding ($R_{\mathrm{init}} U^{1/3}\hat{\vecb{u}}$), or a custom spherical shell ($r_0\hat{\vecb{u}}$).
+
+\subsection{Exact Multi-Layer Ray--Sphere Intersection and Interface Transmission}
+\label{sec:raysphere}
+
+To advance a radical from $\vecb{p}$ with velocity $\vecb{v}$ over a sub-step interval $\Delta t$ without barrier tunneling, we test the straight-line segment $\vecb{p}(t) = \vecb{p} + t\,\Delta\vecb{p}$ ($t \in [0,1]$, $\Delta\vecb{p} = \vecb{v}\Delta t$) analytically against every concentric inner sphere $R_m$ ($m \in \{2,\dots,L\}$). Imposing $\|\vecb{p} + t\,\Delta\vecb{p}\|_2^2 = R_m^2$ yields the scalar quadratic
+\begin{equation}
+  a\,t^2 + b\,t + c = 0, \qquad
+  a = \|\Delta\vecb{p}\|_2^2, \quad
+  b = 2\,\vecb{p}\cdot\Delta\vecb{p}, \quad
+  c = \|\vecb{p}\|_2^2 - R_m^2.
+  \label{eq:quad}
+\end{equation}
+Whenever $a > 0$ and discriminant $\Delta = b^2 - 4ac > 0$, the exact real roots are
+\begin{equation}
+  r_1 = \frac{-b + \sqrt{\Delta}}{2a}, \qquad
+  r_2 = \frac{-b - \sqrt{\Delta}}{2a},
+  \label{eq:roots}
+\end{equation}
+and any root lying in $[0, 1)$ represents an authentic crossing of sphere $R_m$ within the current sub-step. Across all $m \in \{2,\dots,L\}$, the kernel tracks both the earliest hit $(t_{(1)}, m_{(1)})$ and second-earliest hit $(t_{(2)}, m_{(2)})$ in registers without heap allocation.
+
+When the radical crosses sphere $R_m$ at fractional time $t^* \in [0, 1)$ (provided $\|\vecb{p} + t^*\Delta\vecb{p}\|_2 \le \rwall + 10^{-9}$, otherwise the outer wall is struck first), the segment advances to $\vecb{p}_{\mathrm{next}} = \vecb{p} + \vecb{v}\,(t^*\Delta t)$ and enters the adjacent layer determined by the radial flux sign:
+\begin{equation}
+  \ell_{\mathrm{new}} =
+  \begin{cases}
+    m - 1, & (-\vecb{p}_{\mathrm{next}})\cdot\vecb{v} > 0 \quad (\text{moving inward}),\\
+    m,     & (-\vecb{p}_{\mathrm{next}})\cdot\vecb{v} \le 0 \quad (\text{moving outward}).
+  \end{cases}
+  \label{eq:newlayer}
+\end{equation}
+Upon entering layer $\ell_{\mathrm{new}} \neq \ell$, the local diffusivity changes discontinuously from $D_{\mathrm{old}}$ to $D_{\mathrm{new}}$, and the velocity is rescaled immediately for the remaining sub-step time $\Delta t_{\mathrm{rem}} = (1 - t^*)\Delta t$:
+\begin{equation}
+  \sigma_{x,\mathrm{new}} = \sqrt{\frac{2 D_{\mathrm{new}}}{\tau}}, \qquad
+  \vecb{v} \leftarrow \frac{\sigma_{x,\mathrm{new}}}{\sigma_{x,\mathrm{old}}}\,\vecb{v}
+  = \sqrt{\frac{D_{\mathrm{new}}}{D_{\mathrm{old}}}}\,\vecb{v}.
+  \label{eq:vrescale}
+\end{equation}
+This exact diffusivity-ratio rescaling ensures that a radical stepping from a rubbery shell into a $1000\times$ slower glassy barrier immediately decelerates by $\sqrt{1000} \approx 31.6\times$ right at the interface, matching local Brownian displacement scaling $\propto \sqrt{D\,\Delta t_{\mathrm{rem}}}$.
+
+Two numerical safeguards ensure robustness at grazing boundaries: (i) if an immediate boundary hit occurs at $t^* = 0$, a boolean flag \texttt{post\_transition} selects the second-earliest root $(t_{(2)}, m_{(2)})$ on the next sub-iteration so the ray does not re-trigger the exact boundary it just left; (ii) if floating-point rounding produces $\vecb{p}_{\mathrm{next}} = \vecb{p}$ at $t^* < 10^{-10}$, a tiny nudge $\Delta t_{\mathrm{seg}} = \min\!\left((\|\vecb{v}\|_2\cdot 10^8)^{-1},\, 10^{-10}\Delta t\right)$ advances the particle past the tangency.
+
+If no inner shell boundary is crossed before reaching the end of $\Delta t$, the kernel checks whether $\|\vecb{p} + \vecb{v}\Delta t\|_2 \ge \rwall$. If so, the exact outer-wall hit parameter $t_{\mathrm{wall}} = r_1$ is computed via~\eqref{eq:quad}--\eqref{eq:roots} with $R_{\mathrm{eff}} = \rwall$, the position is clamped strictly inside $(1 - 10^{-12})\rwall$ against floating-point drift, and $\vecb{v}$ is redirected strictly inward ($\hat{\vecb{n}} = -\vecb{p}/\|\vecb{p}\|_2$) according to \texttt{wall\_collide}:
+\begin{itemize}
+  \item \textbf{Specular reflection (\texttt{:reflect}):} $\vecb{v} \leftarrow \vecb{v} - 2(\hat{\vecb{n}}\cdot\vecb{v})\hat{\vecb{n}}$.
+  \item \textbf{Random Gaussian bounce (\texttt{:random}, default):} Resamples $\vecb{v} \sim \mathcal{N}(\vecb{0},\sigma_x^2\mathbf{I}_3)$ conditioned on $\vecb{v}\cdot\hat{\vecb{n}} > 0$ (with specular fallback).
+  \item \textbf{Random isotropic direction (\texttt{:rand\_dir}):} Resamples $\vecb{v} = \sqrt{3}\,\sigma_x\,\hat{\vecb{u}}$ conditioned on $\vecb{v}\cdot\hat{\vecb{n}} > 0$ (with specular fallback).
+\end{itemize}
+Algorithm~\ref{alg:multilayer} summarizes the complete zero-allocation sub-stepping procedure.
+
+\begin{algorithm}[t]
+\caption{Multi-Layer Analytical Ray--Sphere Sub-Stepping (\texttt{advance\_radical\_multilayer!})}
+\label{alg:multilayer}
+\begin{algorithmic}[1]
+\Require Position $\vecb{p}$, velocity $\vecb{v}$, layer $\ell$, $\sigma_x$, chain length $z$, time $t_{\mathrm{cur}}$, step $\Delta t$, reference $\tau$, radii $\{R_m\}_{m=2}^L$, wall radius $\rwall$.
+\State $\Delta t_{\mathrm{rem}} \gets \Delta t$, \quad $d_{\min} \gets \|\vecb{p}\|_2$, \quad $\texttt{post\_trans} \gets \text{false}$, \quad $\texttt{iter} \gets 0$
+\While{$\Delta t_{\mathrm{rem}} > 10^{-18}$ \textbf{and} $\texttt{iter} < 256$}
+  \State $\texttt{iter} \gets \texttt{iter} + 1$
+  \State Find earliest $(t_{(1)}, m_{(1)})$ and second-earliest $(t_{(2)}, m_{(2)})$ roots in $[0,1)$ via~\eqref{eq:quad}--\eqref{eq:roots} over $m = 2,\dots,L$
+  \State $(t^*, m^*) \gets \texttt{post\_trans} \;?\; (t_{(2)}, m_{(2)}) : (t_{(1)}, m_{(1)})$
+  \If{$t^* = 0$ \textbf{and} $m^* > 0$ \textbf{and not} $\texttt{post\_trans}$}
+    \State Update $\ell \gets \ell_{\mathrm{new}}$ via~\eqref{eq:newlayer}; rescale $\vecb{v}, \sigma_x$ via~\eqref{eq:vrescale}; $\texttt{post\_trans} \gets \text{true}$; \textbf{continue}
+  \EndIf
+  \If{$t^* < 1$ \textbf{and} $m^* > 0$ \textbf{and} $\|\vecb{p} + t^*\Delta t_{\mathrm{rem}}\vecb{v}\|_2 > \rwall + 10^{-9}$}
+    \State $t^* \gets 1$ \Comment{Outer wall reached prior to inner boundary}
+  \EndIf
+  \If{$t^* < 1$ \textbf{and} $m^* > 0$}
+    \State $\Delta t_{\mathrm{seg}} \gets t^*\Delta t_{\mathrm{rem}}$; \quad $\vecb{p}_{\mathrm{next}} \gets \vecb{p} + \vecb{v}\Delta t_{\mathrm{seg}}$ \Comment{with grazing stagnation guard}
+    \State $d_{\min} \gets \min\!\left(d_{\min},\, \text{\texttt{closest\_dist}}(\vecb{p}, \vecb{p}_{\mathrm{next}})\right)$; accumulate layer \& radial dwell for $\Delta t_{\mathrm{seg}}$
+    \State $\vecb{p} \gets \vecb{p}_{\mathrm{next}}$; \quad $\Delta t_{\mathrm{rem}} \gets \Delta t_{\mathrm{rem}} - \Delta t_{\mathrm{seg}}$; \quad $t_{\mathrm{cur}} \gets t_{\mathrm{cur}} + \Delta t_{\mathrm{seg}}$
+    \State Update $\ell \gets \ell_{\mathrm{new}}$ via~\eqref{eq:newlayer}; rescale $\vecb{v}, \sigma_x$ via~\eqref{eq:vrescale}; $\texttt{post\_trans} \gets \text{false}$
+  \Else
+    \State Compute $t_{\mathrm{wall}} \in [0,1]$ against $\rwall$ if $\|\vecb{p} + \vecb{v}\Delta t_{\mathrm{rem}}\|_2 \ge \rwall$, else $t_{\mathrm{wall}} \gets 1$
+    \State $\Delta t_{\mathrm{seg}} \gets t_{\mathrm{wall}}\Delta t_{\mathrm{rem}}$; \quad $\vecb{p}_{\mathrm{next}} \gets \vecb{p} + \vecb{v}\Delta t_{\mathrm{seg}}$ (clamped inside $\rwall$)
+    \State $d_{\min} \gets \min\!\left(d_{\min},\, \text{\texttt{closest\_dist}}(\vecb{p}, \vecb{p}_{\mathrm{next}})\right)$; accumulate layer \& radial dwell for $\Delta t_{\mathrm{seg}}$
+    \State $\vecb{p} \gets \vecb{p}_{\mathrm{next}}$; \quad $\Delta t_{\mathrm{rem}} \gets \Delta t_{\mathrm{rem}} - \Delta t_{\mathrm{seg}}$; \quad $t_{\mathrm{cur}} \gets t_{\mathrm{cur}} + \Delta t_{\mathrm{seg}}$
+    \If{$t_{\mathrm{wall}} < 1$}
+      \State Apply inward outer-wall reflection rule (\texttt{:random}, \texttt{:rand\_dir}, or \texttt{:reflect})
+    \EndIf
+    \State $\texttt{post\_trans} \gets \text{false}$
+  \EndIf
+\EndWhile
+\State \Return $(\vecb{p}, \vecb{v}, \ell, \sigma_x, d_{\min})$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Exact Segment Minimum Depth and Residence Observables}
+\label{sec:observables}
+
+For every sub-segment from $\vecb{A} = \vecb{p}$ to $\vecb{B} = \vecb{p}_{\mathrm{next}}$, the closest Euclidean approach to the particle center $\vecb{O} = (0,0,0)$ is evaluated analytically by orthogonal projection onto the line segment:
+\begin{equation}
+  t_{\perp} = \mathrm{clamp}\!\left(-\frac{\vecb{A}\cdot(\vecb{B}-\vecb{A})}{\|\vecb{B}-\vecb{A}\|_2^2},\, 0,\, 1\right),
+  \qquad
+  d_{\min}(\vecb{A}, \vecb{B}) = \left\|\vecb{A} + t_{\perp}(\vecb{B}-\vecb{A})\right\|_2.
+  \label{eq:chordmin}
+\end{equation}
+Each radical tracks its running minimum radius $\mindepth(t) = \min_{s \le t} d_{\min}$, enabling exact per-frame penetration quantiles ($5\%, 25\%, 50\%, 75\%, 95\%$) and cumulative layer reach fractions $\Prob(\mindepth(t) \le R_\ell)$. Concurrently, each sub-segment duration $\Delta t_{\mathrm{seg}}$ is accumulated into both the layer residence vector $\tau_{\mathrm{dwell}}[\ell]$ and a $1\,\mathrm{nm}$ radial histogram binned at midpoint radius $r_{\mathrm{mid}} = \frac{1}{2}(\|\vecb{A}\|_2 + \|\vecb{B}\|_2)$.
+
+In \texttt{:local} propagation mode, each time step $\tau$ integrates~\eqref{eq:hazard} via first-order Lie--Trotter operator splitting. Specifically, let the remaining time to the next monomer addition be $\Delta t_{\mathrm{prop}} = (1 - H)\,\Delta t_p$, evaluated at $w_{p,\ell}(t_{\mathrm{cur}})$ and $\trxn$. Whenever $\Delta t_{\mathrm{prop}} \le \Delta t_{\mathrm{rem}} + 10^{-11}\tau$, the radical advances by $\min(\Delta t_{\mathrm{rem}}, \max(0, \Delta t_{\mathrm{prop}}))$ via Algorithm~\ref{alg:multilayer}, increments $z \leftarrow z + 1$, resets $H \leftarrow 0$, and rescales $\vecb{v}$ and $\sigma_x$ to the new chain length via~\eqref{eq:vrescale}.
+
+\section{Software Architecture and Parallel Implementation}
+\label{sec:architecture}
+
+\subsection{Zero-Allocation Multi-Threaded Julia Kernel}
+\label{sec:julia}
+
+The core solver (\texttt{code/fastSim.jl}) is written in pure Julia~\citep{bezanson2017} using only standard-library modules (\texttt{LinearAlgebra}, \texttt{Random}, \texttt{Statistics}). Performance is achieved through three design principles:
+\begin{enumerate}
+  \item \textbf{Stack-allocated geometry:} 3D vectors are represented as an immutable \texttt{Vec3} struct storing three \texttt{Float64} fields (\texttt{x}, \texttt{y}, \texttt{z}) with \texttt{@inline} operators and fused multiply-add (\texttt{muladd}) dot products. Ray--sphere tests return unboxed tuples \texttt{(t1, t2)} directly in CPU registers, eliminating heap allocations and garbage-collection pauses inside the $O(N \cdot N_{\mathrm{steps}} \cdot L)$ inner loop.
+  \item \textbf{Lock-free chunked parallelism:} Independent radicals are split into $C = \min(N, 2 N_{\mathrm{threads}})$ contiguous chunks executed in parallel via \texttt{Threads.@threads}. Each chunk accumulates into private thread-local layer and radial dwell buffers and writes to disjoint column indices $j$ of the output arrays, requiring zero atomics or mutex locks.
+  \item \textbf{Deterministic split-stream seeding:} Each radical $j \in \{1,\dots,N\}$ initializes an independent \texttt{MersenneTwister} RNG with seed $S_0 + j \cdot c_{\mathrm{Weyl}}$, where $c_{\mathrm{Weyl}} = \texttt{0x9e3779b9\allowbreak 7f4a7c15}$ is the 64-bit golden-ratio Weyl constant. This guarantees independent streams and bit-reproducible trajectories across arbitrary thread counts for any fixed $S_0 > 0$.
+\end{enumerate}
+Because trajectory coordinates and quantile snapshots are downsampled onto at most $F \le 150$ recorded frames, memory consumption scales as $O(N \cdot F)$ and remains invariant as $N_{\mathrm{steps}}$ grows from $10^3$ to $10^6$.
+
+\subsection{Zero-Dependency Web Platform and Browser Fallback Engine}
+\label{sec:webui}
+
+To bridge high-performance simulation and interactive exploratory science, the repository bundles a self-contained web interface:
+\begin{itemize}
+  \item \textbf{Local HTTP server and JSON codec:} Implemented in \texttt{ui/server.jl} and \texttt{ui/\allowbreak json\_\allowbreak utils.jl} using only Julia's \texttt{Sockets} standard library and a hand-written RFC~8259 recursive-descent JSON parser/serializer, eliminating third-party package installation. At startup, the server executes a 4-radical JIT warmup so the first interactive request executes at full compiled speed.
+  \item \textbf{Standalone Browser JavaScript engine:} Implemented in \texttt{ui/\allowbreak sim\_\allowbreak fallback.js} as a line-by-line JavaScript port of \texttt{fastSim.jl} (using Mulberry32 PRNG and Box--Muller Gaussian sampling). If the Julia server is offline---or when hosted statically on GitHub Pages---the UI automatically runs in-browser with full physics, custom presets synced between \texttt{localStorage} and \texttt{ui/\allowbreak saved\_\allowbreak presets.json}, and one-click \texttt{.jl}/\texttt{.csv}/\texttt{.json} exports.
+\end{itemize}
+
+\section{Verification, Convergence Analysis, and Case Studies}
+\label{sec:results}
+
+All numerical experiments in this section were executed with the reproducible script \texttt{paper/\allowbreak generate\_\allowbreak paper\_\allowbreak data\_\allowbreak and\_\allowbreak figures.jl} on a 16-logical-thread x86\_64 workstation running Julia~1.11.4, with Browser JS measurements obtained in headless Google Chrome (V8 engine) directly executing \texttt{ui/\allowbreak sim\_\allowbreak fallback.js}. Two benchmark multi-layer particle architectures from the built-in suite are evaluated alongside a two-layer barrier parametric sweep:
+\begin{itemize}
+  \item \textbf{10-Layer Alternating $\tg$ (\texttt{paper\_10layer\_mix}):} $R_p = 82.88\,\mathrm{nm}$ ($R_1 = 51.00\,\mathrm{nm}$, nine equal-volume shells cycling $\tg \in \{25.4, 45.1, 102.1\}\,^\circ\mathrm{C}$, uniform $w_{p,\ell}^{\mathrm{init}} = 0.80$, $\trxn = 70\,^\circ\mathrm{C}$, $r_{\mathrm{rad}} = 0.75\,\mathrm{nm}$, $z_0 = 4$, $N_{\mathrm{prop}} = 40$, $T = 26.96\,\mathrm{ms}$).
+  \item \textbf{6-Layer Mid-Shell Glassy Wall (\texttt{wall\_exp\_mid\_glassy}):} $R_p = 79.70\,\mathrm{nm}$ with rubbery core and shells ($\tg = 25.4\,^\circ\mathrm{C}$) interrupted by a $3.35\,\mathrm{nm}$ glassy wall at Layer~4 ($r \in [71.85, 75.20]\,\mathrm{nm}$, $\tg = 102.1\,^\circ\mathrm{C}$, $w_{p,4}^{\mathrm{init}} = 0.880$, $\trxn = 80\,^\circ\mathrm{C}$, $r_{\mathrm{rad}} = 0.50\,\mathrm{nm}$, $z_0 = 4$, $N_{\mathrm{prop}} = 60$, $T = 34.46\,\mathrm{ms}$), creating an $870\times$ diffusivity drop between the core and Layer~4.
+\end{itemize}
+
+\subsection{Einstein--Smoluchowski RMS Velocity Verification}
+\label{sec:rms_verify}
+
+As a primary physical self-consistency test, Table~\ref{tab:rmsvel} and Figure~\ref{fig:conv}(a) compare the simulated Monte Carlo root-mean-square velocity against the theoretical Einstein--Smoluchowski prediction $v_{\mathrm{RMS}}^{\mathrm{theo}} = \sqrt{6\drad/\tau}$ from~\eqref{eq:einstein} for initial-length radicals ($z = z_0 = 4$) across all six layers of the Mid-Shell Glassy Wall particle ($N = 10{,}000$, $N_{\mathrm{steps}} = 1{,}000$). For each layer $\ell$, the Monte Carlo value is accumulated online across all $M_\ell$ initial-length ($z = z_0$) step-start velocity draws $\vecb{v}_m$ occurring within $\Omega_\ell$ as $v_{\mathrm{RMS}}^{\mathrm{sim}}[\ell] = \bigl(M_\ell^{-1}\sum_{m=1}^{M_\ell} \|\vecb{v}_m\|_2^2\bigr)^{1/2}$. Despite an $870\times$ jump in diffusivity across the Layer~4 glassy interface ($2.455\times 10^7$ down to $2.821\times 10^4\,\mathrm{nm}^2\,\mathrm{s}^{-1}$), simulated RMS speeds agree with theory to within $0.03\%$--$0.57\%$ in every layer, confirming accurate thermal velocity sampling, per-layer diffusivity evaluation, and radial layer tracking.
+
+\begin{table}[t]
+  \centering
+  \caption{Einstein--Smoluchowski RMS velocity verification across the 6-Layer Mid-Shell Glassy Wall particle ($N = 10{,}000$, $N_{\mathrm{steps}} = 1{,}000$, $\tau = 34.46\,\mu\mathrm{s}$, $z = z_0 = 4$).}
+  \label{tab:rmsvel}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    Layer & $r_{\mathrm{in}}\to r_{\mathrm{out}}$ (nm) & $\tg$ ($^\circ\mathrm{C}$) & $w_p^{\mathrm{init}}$ & $\drad$ ($\mathrm{nm}^2/\mathrm{s}$) & $v_{\mathrm{RMS}}^{\mathrm{theo}}$ / $v_{\mathrm{RMS}}^{\mathrm{sim}}$ ($\mathrm{nm}/\mathrm{s}$) & Rel.\ Error \\
+    \midrule
+    L1 (Core)        & $0.00 \to 64.70$  & $25.4$  & $0.767$ & $2.455\times 10^7$ & $2.068\times 10^6$ / $2.058\times 10^6$ & $0.474\%$ \\
+    L2 (Shell 1)     & $64.70 \to 67.70$ & $25.4$  & $0.812$ & $1.904\times 10^7$ & $1.821\times 10^6$ / $1.831\times 10^6$ & $0.574\%$ \\
+    L3 (Shell 2)     & $67.70 \to 71.85$ & $25.4$  & $0.841$ & $1.617\times 10^7$ & $1.678\times 10^6$ / $1.682\times 10^6$ & $0.237\%$ \\
+    L4 (Glassy Wall) & $71.85 \to 75.20$ & $102.1$ & $0.880$ & $2.821\times 10^4$ & $7.009\times 10^4$ / $7.002\times 10^4$ & $0.096\%$ \\
+    L5 (Shell 4)     & $75.20 \to 77.50$ & $25.4$  & $0.841$ & $1.617\times 10^7$ & $1.678\times 10^6$ / $1.668\times 10^6$ & $0.558\%$ \\
+    L6 (Outer Shell) & $77.50 \to 79.70$ & $25.4$  & $0.812$ & $1.904\times 10^7$ & $1.821\times 10^6$ / $1.820\times 10^6$ & $0.034\%$ \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+\subsection{Cross-Engine Statistical Equivalence (Julia vs.\ Browser JavaScript)}
+\label{sec:cross_engine}
+
+To verify parity between \texttt{code/fastSim.jl} and \texttt{ui/sim\_fallback.js}, independent $N = 10{,}000$ ensembles were simulated on the 10-Layer Alternating $\tg$ preset ($N_{\mathrm{steps}} = 1{,}000$) using both engines. We evaluate the two-sample Kolmogorov--Smirnov statistic $D_{\mathrm{KS}} = \sup_r |F_{\mathrm{JL}}(r) - F_{\mathrm{JS}}(r)|$ (whose $p = 0.05$ critical threshold for $N = 10{,}000$ is $1.36\sqrt{2/N} = 0.0192$) and the 1D Wasserstein-1 distance $W_1 = \frac{1}{N}\sum_{i=1}^N |r_{(i)}^{\mathrm{JL}} - r_{(i)}^{\mathrm{JS}}|$:
+\begin{itemize}
+  \item \textbf{Deepest radius ($\mindepth$):} Julia mean $9.105 \pm 5.235\,\mathrm{nm}$ (median $8.267\,\mathrm{nm}$) vs.\ JS mean $9.048 \pm 5.174\,\mathrm{nm}$ (median $8.327\,\mathrm{nm}$), yielding $D_{\mathrm{KS}} = 0.0088 < 0.0192$ and $W_1 = 0.083\,\mathrm{nm}$ ($0.10\%$ of $R_p$).
+  \item \textbf{Final radius ($r_{\mathrm{final}}$):} Julia mean $63.984 \pm 15.107\,\mathrm{nm}$ (median $66.904\,\mathrm{nm}$) vs.\ JS mean $63.834 \pm 15.176\,\mathrm{nm}$ (median $66.762\,\mathrm{nm}$), yielding $D_{\mathrm{KS}} = 0.0119 < 0.0192$ and $W_1 = 0.168\,\mathrm{nm}$.
+  \item \textbf{Residence times and chain growth:} Mean dwell times match closely across layers (Julia vs.\ JS: L1 $4.97$ vs.\ $4.99\,\mathrm{ms}$; L4 $3.59$ vs.\ $3.60\,\mathrm{ms}$; L10 $2.76$ vs.\ $2.74\,\mathrm{ms}$), with identical mean final chain length $\bar{z} = 43.00$.
+\end{itemize}
+Both engines are therefore statistically indistinguishable, validating the browser fallback as an exact scientific twin of the compiled Julia kernel.
+
+\subsection{Time-Step Convergence and Extreme-Value Penetration Bias}
+\label{sec:convergence}
+
+A critical methodological question in discrete-time Brownian diffusion is how observables depend on the step count $N_{\mathrm{steps}}$. Table~\ref{tab:convergence} and Figure~\ref{fig:conv}(b)--(c) report a five-decade convergence sweep across $N_{\mathrm{steps}} \in \{10, 10^2, 10^3, 10^4, 10^5\}$ ($N = 10{,}000$, \texttt{allow\_step\_override = true}).
+
+\begin{table}[t]
+  \centering
+  \caption{Time-step convergence across five decades of $N_{\mathrm{steps}}$ ($N = 10{,}000$ radicals, 16-thread Julia). Two-sample $D_{\mathrm{KS}}$ and Wasserstein-1 ($W_1$) distances are evaluated relative to $N_{\mathrm{steps}} = 10^5$ ($p=0.05$ KS threshold $= 0.0192$).}
+  \label{tab:convergence}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{@{}lrrrrrrr@{}}
+    \toprule
+    Preset / $N_{\mathrm{steps}}$ & $\ell_0$ (nm) & $\mindepth$ Med (IQR) (nm) & $r_{\mathrm{final}}$ Med (nm) & Dwell (ms) & $D_{\mathrm{KS}}$ / $W_1$ ($\mindepth$) & $D_{\mathrm{KS}}$ / $W_1$ ($r_{\mathrm{final}}$) & Time (ms) \\
+    \midrule
+    \multicolumn{8}{@{}l}{\textit{10-Layer Alternating $\tg$ ($R_p = 82.88\,\mathrm{nm}$, $T = 26.96\,\mathrm{ms}$, Dwell = L1 Core)}} \\
+    $10$      & $532.77$ & $26.64$ ($17.69$--$36.19$) & $70.01$ & $3.99$ & $0.8330$ / $22.49\,\mathrm{nm}$ & $0.0995$ / $2.31\,\mathrm{nm}$ & $57.7$ \\
+    $10^2$    & $168.48$ & $14.48$ ($9.14$--$20.64$)  & $67.48$ & $4.65$ & $0.6367$ / $10.63\,\mathrm{nm}$ & $0.0460$ / $1.00\,\mathrm{nm}$ & $105.4$ \\
+    $10^3$    & $53.28$  & $8.27$ ($5.09$--$12.32$)   & $66.90$ & $4.97$ & $0.3884$ / $4.37\,\mathrm{nm}$  & $0.0267$ / $0.74\,\mathrm{nm}$ & $417.0$ \\
+    $10^4$    & $16.85$  & $5.38$ ($3.12$--$8.37$)    & $66.05$ & $5.14$ & $0.1643$ / $1.39\,\mathrm{nm}$  & $0.0086$ / $0.14\,\mathrm{nm}$ & $2{,}220.1$ \\
+    $10^5$    & $5.33$   & $3.88$ ($2.05$--$6.61$)    & $65.96$ & $5.15$ & (reference) & (reference) & $16{,}896.9$ \\
+    \midrule
+    \multicolumn{8}{@{}l}{\textit{6-Layer Mid-Shell Glassy Wall ($R_p = 79.70\,\mathrm{nm}$, $T = 34.46\,\mathrm{ms}$, Dwell = L4 Glassy Wall)}} \\
+    $10$      & $712.48$ & $37.18$ ($24.72$--$50.45$) & $73.36$ & $26.57$ & $0.7794$ / $29.52\,\mathrm{nm}$ & $0.0461$ / $0.43\,\mathrm{nm}$ & $53.4$ \\
+    $10^2$    & $225.31$ & $21.87$ ($13.88$--$31.07$) & $73.25$ & $26.63$ & $0.5866$ / $14.94\,\mathrm{nm}$ & $0.0243$ / $0.16\,\mathrm{nm}$ & $52.9$ \\
+    $10^3$    & $71.25$  & $13.49$ ($8.17$--$19.93$)  & $73.27$ & $26.78$ & $0.3581$ / $6.61\,\mathrm{nm}$  & $0.0244$ / $0.25\,\mathrm{nm}$ & $220.0$ \\
+    $10^4$    & $22.53$  & $9.03$ ($5.18$--$14.35$)   & $73.20$ & $26.89$ & $0.1464$ / $2.28\,\mathrm{nm}$  & $0.0109$ / $0.08\,\mathrm{nm}$ & $1{,}518.8$ \\
+    $10^5$    & $7.12$   & $6.76$ ($3.48$--$11.36$)   & $73.19$ & $26.95$ & (reference) & (reference) & $14{,}136.1$ \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+The results reveal a sharp dichotomy between marginal occupation statistics and path-minimum statistics:
+\begin{enumerate}
+  \item \textbf{Rapid convergence of $r_{\mathrm{final}}$ and residence times:} By $N_{\mathrm{steps}} = 10^3$, $r_{\mathrm{final}}$ agrees with the $10^5$-step reference to within $W_1 = 0.25$--$0.74\,\mathrm{nm}$, and by $N_{\mathrm{steps}} = 10^4$, $D_{\mathrm{KS}} = 0.0086$--$0.0109$ falls well below the $p = 0.05$ statistical threshold ($0.0192$). Layer dwell times (e.g., L4 glassy wall residence: $26.78$ vs.\ $26.95\,\mathrm{ms}$) agree within $0.6\%$ already at $N_{\mathrm{steps}} = 10^3$.
+  \item \textbf{Systematic discrete-chord bias of $\mindepth$:} Conversely, median $\mindepth$ decreases markedly from $26.64\,\mathrm{nm}$ ($10$ steps) to $8.27\,\mathrm{nm}$ ($10^3$ steps) to $3.88\,\mathrm{nm}$ ($10^5$ steps) on the 10-layer particle. Because~\eqref{eq:chordmin} evaluates the minimum radius along straight chords of RMS length $\ell_0 = \sqrt{6 D_{\max}\tau}$, any chord longer than $\mindepth$ misses sub-step 3D Brownian excursions dipping closer to the origin, systematically overestimating $\mindepth$.
+  \item \textbf{Existence of a finite 3D continuum limit:} Crucially, unlike 1D or 2D Brownian motion (which are recurrent), 3D Brownian motion is transient and a single point has zero Newtonian capacity~\citep{port1978}. The trapping rate of a small concentric target sphere of radius $a \ll R_p$ inside a reflecting sphere of volume $V = \frac{4}{3}\pi R_p^3$ scales linearly with its capacity $4\pi a$:
+  \begin{equation}
+    k(a) \approx \frac{4\pi \bar{D}\, a}{V} = \frac{3\,\bar{D}\,a}{R_p^3}
+    \implies
+    \Prob(\mindepth \le a) \approx 1 - \exp\!\left(-\frac{3\,\bar{D}T}{R_p^3}\,a\right).
+    \label{eq:3dcap}
+  \end{equation}
+  For the 10-layer preset, integrating $\bar{D}T = \int_0^T D(t)\,dt \approx 4\times 10^4\,\mathrm{nm}^2$ yields a continuum median prediction $a_{0.5} \approx (\ln 2)\,R_p^3 / (3\bar{D}T) \approx 3.3\,\mathrm{nm}$, closely approached by our $10^5$-step result ($3.88\,\mathrm{nm}$). Thus, quantitative core-penetration studies should choose $N_{\mathrm{steps}}$ (or \texttt{Adaptive Max Step Size}) such that $\ell_{\mathrm{RMS}}$ is smaller than the target radial resolution, motivating our explicit step-cap override architecture.
+\end{enumerate}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_verification_and_convergence.pdf}
+  \caption{(a)~Einstein--Smoluchowski RMS velocity verification across the 6-Layer Mid-Shell Glassy Wall (all errors $<0.6\%$). (b)~Median $r_{\mathrm{final}}$ (dashed, rapidly converged) versus median $\mindepth$ (solid, showing discrete-chord bias) across $N_{\mathrm{steps}} \in [10, 10^5]$. (c)~Empirical cumulative distribution functions of $\mindepth$ for the 10-layer particle approaching the finite 3D continuum limit as $N_{\mathrm{steps}}$ increases.}
+  \label{fig:conv}
+\end{figure}
+
+\subsection{Glassy Barrier Trapping and Fox-Equation Plasticization}
+\label{sec:barrier}
+
+To demonstrate the physical sensitivity of multi-layer latex morphology to shell conversion and monomer plasticization, we sweep the outer glassy shell's initial polymer weight fraction $w_{p,2}^{\mathrm{init}} \in [0.80, 0.94]$ on a 2-layer core--shell particle ($R_1 = 51.00\,\mathrm{nm}$, $R_2 = 62.11\,\mathrm{nm}$, $T_{g,1} = 25.4\,^\circ\mathrm{C}$, $w_{p,1}^{\mathrm{init}} = 0.783$, $T_{g,2} = 102.1\,^\circ\mathrm{C}$, $\trxn = 70\,^\circ\mathrm{C}$, $N_{\mathrm{prop}} = 80$, $N = 10{,}000$, $N_{\mathrm{steps}} = 20{,}000$), both with fixed dry $\tg$ and with Fox monomer plasticization ($T_{g,\mathrm{mon}} = -106.0\,^\circ\mathrm{C}$).
+
+As summarized in Table~\ref{tab:fox} and Figure~\ref{fig:barrier}(a), fixing $T_{g,2} = 102.1\,^\circ\mathrm{C}$ triggers a dramatic core-exclusion transition between $w_{p,2} = 0.84$ ($100\%$ core reach, median $\mindepth = 6.70\,\mathrm{nm}$) and $w_{p,2} = 0.90$ ($0.1\%$ core reach, median $\mindepth = 58.07\,\mathrm{nm}$, confined strictly to the $51$--$62.11\,\mathrm{nm}$ shell). Enabling Fox monomer plasticization depresses $T_{g,2}^{\mathrm{eff}}$ to $53.3\,^\circ\mathrm{C}$ at $w_{p,2} = 0.88$ (restoring $\drad$ by $1{,}540\times$ and core reach from $18.8\%$ to $100\%$), shifting the trapping threshold upward by $\Delta\wpf \approx 0.06$ to $w_{p,2} \approx 0.94$ ($T_{g,2}^{\mathrm{eff}} = 76.0\,^\circ\mathrm{C} > \trxn$, where core reach drops sharply to $23.8\%$).
+
+Figure~\ref{fig:barrier}(b) further compares the $1\,\mathrm{nm}$ radial residence-time density of the 6-Layer Mid-Shell Glassy Wall against a uniform rubbery control ($T_{g,4} = 25.4\,^\circ\mathrm{C}$, $N_{\mathrm{steps}} = 10{,}000$). Introducing the $3.35\,\mathrm{nm}$ glassy shell concentrates $26.89\,\mathrm{ms}$ ($78\%$ of the entire $34.46\,\mathrm{ms}$ lifetime) inside Layer~4---a $5.2\times$ residence amplification compared to the $5.20\,\mathrm{ms}$ rubbery control.
+
+\begin{table}[t]
+  \centering
+  \caption{Core--shell barrier sweep ($R_1 = 51.00\,\mathrm{nm}$, $R_2 = 62.11\,\mathrm{nm}$, $T_{g,2} = 102.1\,^\circ\mathrm{C}$, $\trxn = 70\,^\circ\mathrm{C}$, $N = 10{,}000$, $N_{\mathrm{steps}} = 20{,}000$) comparing fixed $\tg$ versus Fox monomer plasticization ($T_{g,\mathrm{mon}} = -106.0\,^\circ\mathrm{C}$).}
+  \label{tab:fox}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{@{}crrrrrrr@{}}
+    \toprule
+    & \multicolumn{3}{c}{Fixed $T_{g,2} = 102.1\,^\circ\mathrm{C}$} & \multicolumn{4}{c}{Fox Plasticized ($T_{g,\mathrm{mon}} = -106.0\,^\circ\mathrm{C}$)} \\
+    \cmidrule(lr){2-4} \cmidrule(lr){5-8}
+    $w_{p,2}^{\mathrm{init}}$ & $D_{\mathrm{rad},2}$ ($\mathrm{nm}^2/\mathrm{s}$) & Med $\mindepth$ (nm) & Core \% & $T_{g,2}^{\mathrm{eff}}$ ($^\circ\mathrm{C}$) & $D_{\mathrm{rad},2}$ ($\mathrm{nm}^2/\mathrm{s}$) & Med $\mindepth$ (nm) & Core \% \\
+    \midrule
+    $0.80$ & $4.99\times 10^6$ & $3.01$  & $100.0\%$ & $27.3$ & $1.71\times 10^7$ & $2.16$  & $100.0\%$ \\
+    $0.84$ & $1.50\times 10^5$ & $6.70$  & $100.0\%$ & $39.8$ & $1.11\times 10^7$ & $2.26$  & $100.0\%$ \\
+    $0.88$ & $4.50\times 10^3$ & $54.22$ & $18.8\%$  & $53.3$ & $6.95\times 10^6$ & $2.35$  & $100.0\%$ \\
+    $0.90$ & $7.80\times 10^2$ & $58.07$ & $0.1\%$   & $60.6$ & $1.60\times 10^6$ & $2.94$  & $100.0\%$ \\
+    $0.92$ & $1.35\times 10^2$ & $59.83$ & $0.0\%$   & $68.1$ & $6.92\times 10^4$ & $6.01$  & $100.0\%$ \\
+    $0.94$ & $1.40\times 10^0$ & $61.18$ & $0.0\%$   & $76.0$ & $2.81\times 10^3$ & $53.70$ & $23.8\%$  \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_barrier_and_fox_study.pdf}
+  \caption{(a)~Two-layer core--shell barrier sweep ($R_1 = 51\,\mathrm{nm}$, $\trxn = 70\,^\circ\mathrm{C}$) showing median $\mindepth$ (solid, left axis) and core reach fraction (dashed, right axis) without versus with Fox monomer plasticization, revealing a $\Delta\wpf \approx 0.06$ shift in the glassy trapping transition. (b)~Radial residence-time density ($1\,\mathrm{nm}$ bins) comparing the 6-Layer Mid-Shell Glassy Wall against a uniform rubbery control ($5.2\times$ residence amplification inside the $3.35\,\mathrm{nm}$ barrier).}
+  \label{fig:barrier}
+\end{figure}
+
+\subsection{Computational Performance and Parallel Scaling}
+\label{sec:perf}
+
+Table~\ref{tab:bench} and Figure~\ref{fig:perf} compare wall-clock runtimes (best of repeated post-warmup runs) across ensemble sizes $N \in \{1{,}000, 5{,}000, 10{,}000, 25{,}000\}$ on the 10-Layer Alternating $\tg$ particle ($N_{\mathrm{steps}} = 1{,}000$, i.e., $10^6$ to $2.5 \times 10^7$ 3D multi-layer steps). All three configurations exhibit clean $O(N)$ linear scaling. Single-threaded Julia outperforms V8 JavaScript by $1.9$--$2.0\times$ due to stack-allocated value types and LLVM native code generation, while lock-free 16-thread execution contributes an additional $10.9$--$11.3\times$ multi-core speedup, achieving $20.8$--$22.2\times$ total acceleration over Browser JS ($43.1\,\mathrm{ms}$ for $N = 1{,}000$ and $1.04\,\mathrm{s}$ for $N = 25{,}000$).
+
+\begin{table}[t]
+  \centering
+  \caption{Measured wall-clock runtimes and speedups on the 10-Layer Alternating $\tg$ benchmark ($N_{\mathrm{steps}} = 1{,}000$, Julia 1.11.4 vs.\ headless Chrome V8 JavaScript).}
+  \label{tab:bench}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{@{}rrrrrr@{}}
+    \toprule
+    Radicals $N$ & Browser JS (1T) & Julia (1T) & Julia (16T) & MT Speedup (16T/1T) & Total Speedup (16T/JS) \\
+    \midrule
+    $1{,}000$  & $900.9\,\mathrm{ms}$    & $476.2\,\mathrm{ms}$    & $\mathbf{43.1\,\mathrm{ms}}$   & $11.06\times$ & $\mathbf{20.9\times}$ \\
+    $5{,}000$  & $4{,}457.5\,\mathrm{ms}$ & $2{,}331.7\,\mathrm{ms}$ & $\mathbf{213.9\,\mathrm{ms}}$  & $10.90\times$ & $\mathbf{20.8\times}$ \\
+    $10{,}000$ & $9{,}344.4\,\mathrm{ms}$ & $4{,}691.3\,\mathrm{ms}$ & $\mathbf{425.1\,\mathrm{ms}}$  & $11.04\times$ & $\mathbf{22.0\times}$ \\
+    $25{,}000$ & $23{,}006.7\,\mathrm{ms}$ & $11{,}686.4\,\mathrm{ms}$ & $\mathbf{1{,}038.2\,\mathrm{ms}}$ & $11.26\times$ & $\mathbf{22.2\times}$ \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig4_performance_scaling.pdf}
+  \caption{(a)~Log--log wall-clock scaling across $N \in [10^3, 2.5\times 10^4]$ radicals ($10$ concentric shells $\times$ $1{,}000$ steps) comparing V8 Browser JS (1 thread), Julia (1 thread), and Julia (16 threads). (b)~Corresponding speedup factors relative to Browser JS, decomposing the $\sim 2\times$ compiler advantage and $\sim 11\times$ multi-thread gain into a $21$--$22\times$ total speedup.}
+  \label{fig:perf}
+\end{figure}
+
+\section{Limitations and Future Extensions}
+\label{sec:limitations}
+
+To guide appropriate physical interpretation, several modeling assumptions merit explicit attention:
+\begin{enumerate}
+  \item \textbf{Independent-radical ensemble:} Radicals do not undergo bimolecular termination or chain transfer to monomer/polymer within the simulated $N_{\mathrm{prop}}$ growth window. This mirrors zero--one emulsion polymerization kinetics in sub-$100\,\mathrm{nm}$ latex particles~\citep{gilbert1995}, but multi-radical termination would require coupled particle-level event queues.
+  \item \textbf{Piecewise-constant sub-step hazard splitting:} In \texttt{:local} propagation mode, the propagation hazard accumulated across a single sub-step uses the layer $\wpf$ evaluated at the start of the sub-step ($O(\tau)$ splitting error if a boundary is crossed mid-step). Using fine $\tau$ or Adaptive Max Step Size makes this error negligible.
+  \item \textbf{Constant initial-diffusivity $\tau$ in adaptive mode:} Adaptive mode~\eqref{eq:adaptive} selects a constant $\tau$ from the initial $z = z_0$ diffusivity. Because $\drad$ declines by $\sim 50$--$100\times$ as $z$ grows, later steps are far finer than $\ell_{\max}$; dynamically enlarging $\tau(z)$ as chains grow could accelerate ultra-fine adaptive runs by an order of magnitude.
+  \item \textbf{Brownian-bridge minimum sampling:} As shown in Section~\ref{sec:convergence}, chord-based $\mindepth$ converges slowly when $\lstep \gtrsim \mindepth$. Incorporating exact 3D Brownian-bridge minimum radius sampling between consecutive endpoints would eliminate chord overestimation bias even at moderate $N_{\mathrm{steps}}$.
+  \item \textbf{Fixed shell radii and bulk density:} Shell radii $R_\ell$ are stationary during the millisecond radical lifetime, and monomer molarity~\eqref{eq:kp} assumes $\rho \approx 1.0\,\mathrm{g\,cm^{-3}}$ rather than composition-dependent partial specific volumes.
+\end{enumerate}
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We have presented the mathematical formulation, exact multi-layer ray--sphere Monte Carlo algorithm, and dual-engine software architecture of \texttt{ParticleSimEngine} (v2) for modeling oligomeric radical reaction--diffusion inside arbitrary concentric polymer latex particles. By pairing analytical shell-interface intersections and diffusivity-ratio velocity rescaling with an allocation-free multi-threaded Julia kernel and a statistically verified vanilla JavaScript browser port, the platform makes rigorous 3D multi-layer simulations accessible both interactively in the browser and at high throughput on multi-core workstations. Our verification and parametric studies confirm Einstein--Smoluchowski velocity fidelity ($<0.6\%$ error across an $870\times$ barrier), quantify the pronounced $\Delta\wpf \approx 0.06$ shift induced by Fox-equation monomer plasticization, and establish clear time-step convergence guidelines contrasting rapidly converging occupation statistics ($r_{\mathrm{final}}$, dwell time) against chord-length-sensitive path minima ($\mindepth$). The complete codebase, one-click installers, live browser demo, and figure-generation scripts are openly released under the MIT License at \url{https://github.com/MonkieDein/particle_simulation_v2}.
+
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+
+\end{document}

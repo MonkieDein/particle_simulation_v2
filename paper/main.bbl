@@ -1,0 +1,139 @@
+\begin{thebibliography}{17}
+\providecommand{\natexlab}[1]{#1}
+\providecommand{\url}[1]{\texttt{#1}}
+\expandafter\ifx\csname urlstyle\endcsname\relax
+  \providecommand{\doi}[1]{doi: #1}\else
+  \providecommand{\doi}{doi: \begingroup \urlstyle{rm}\Url}\fi
+
+\bibitem[Gilbert(1995)]{gilbert1995}
+Robert~G. Gilbert.
+\newblock \emph{Emulsion Polymerization: A Mechanistic Approach}.
+\newblock Academic Press, London, 1995.
+\newblock ISBN 978-0-12-283060-0.
+
+\bibitem[Sundberg and Durant(2003)]{sundberg2003}
+Donald~C. Sundberg and Yvon~G. Durant.
+\newblock Latex particle morphology, fundamental aspects: A review.
+\newblock \emph{Polymer Reaction Engineering}, 11\penalty0 (3):\penalty0
+  379--432, 2003.
+\newblock \doi{10.1081/PRE-120024420}.
+
+\bibitem[Stubbs and Sundberg(2008)]{stubbs2008}
+Jeffrey~M. Stubbs and Donald~C. Sundberg.
+\newblock Core-shell and other multiphase latex particles -- controlling their
+  morphology.
+\newblock \emph{Progress in Organic Coatings}, 61\penalty0 (2--4):\penalty0
+  156--165, 2008.
+\newblock \doi{10.1016/j.porgcoat.2007.09.041}.
+
+\bibitem[Griffiths et~al.(1998)Griffiths, Strauch, Monteiro, and
+  Gilbert]{griffiths1998}
+M.~C. Griffiths, J.~Strauch, M.~J. Monteiro, and R.~G. Gilbert.
+\newblock Measurement of diffusion coefficients of oligomeric penetrants in
+  rubbery polymer matrixes.
+\newblock \emph{Macromolecules}, 31\penalty0 (22):\penalty0 7835--7844, 1998.
+\newblock \doi{10.1021/ma980169l}.
+
+\bibitem[Karlsson et~al.(2003)Karlsson, Karlsson, and Sundberg]{karlsson2003}
+Lars~E. Karlsson, Ola~J. Karlsson, and Donald~C. Sundberg.
+\newblock Influence of crosslinking and glass transition temperature on the
+  diffusion of oligomeric radicals in latex particles.
+\newblock \emph{Journal of Applied Polymer Science}, 90\penalty0 (4):\penalty0
+  905--915, 2003.
+\newblock \doi{10.1002/app.12645}.
+
+\bibitem[Tsavalas and Sundberg(2010)]{tsavalas2010}
+John~G. Tsavalas and Donald~C. Sundberg.
+\newblock Hydroplasticization of polymers: Model predictions and application to
+  emulsion polymers.
+\newblock \emph{Langmuir}, 26\penalty0 (10):\penalty0 6960--6966, 2010.
+\newblock \doi{10.1021/la904211e}.
+
+\bibitem[Fox(1956)]{fox1956}
+Thomas~G. Fox.
+\newblock Influence of diluent and of copolymer composition on the glass
+  temperature of a polymer system.
+\newblock \emph{Bulletin of the American Physical Society}, 1\penalty0
+  (3):\penalty0 123, 1956.
+
+\bibitem[Higham(2001)]{higham2001}
+Desmond~J. Higham.
+\newblock An algorithmic introduction to numerical simulation of stochastic
+  differential equations.
+\newblock \emph{SIAM Review}, 43\penalty0 (3):\penalty0 525--546, 2001.
+\newblock \doi{10.1137/S0036144500378302}.
+
+\bibitem[Hau(2026)]{lin2026repo}
+Jia~Lin Hau.
+\newblock Particle radical diffusion simulator (v2): Multi-threaded {3D}
+  {M}onte {C}arlo reaction--diffusion engine and interactive web platform.
+\newblock GitHub repository,
+  \url{https://github.com/MonkieDein/particle_simulation_v2}, 2026.
+
+\bibitem[Bezanson et~al.(2017)Bezanson, Edelman, Karpinski, and
+  Shah]{bezanson2017}
+Jeff Bezanson, Alan Edelman, Stefan Karpinski, and Viral~B. Shah.
+\newblock Julia: A fresh approach to numerical computing.
+\newblock \emph{SIAM Review}, 59\penalty0 (1):\penalty0 65--98, 2017.
+\newblock \doi{10.1137/141000671}.
+
+\bibitem[Marten and Hamielec(1979)]{marten1979}
+Frank~L. Marten and Archie~E. Hamielec.
+\newblock High conversion diffusion-controlled polymerization.
+\newblock In J.~Neil Henderson and Thomas~C. Bouton, editors,
+  \emph{Polymerization Reactors and Processes}, volume 104 of \emph{ACS
+  Symposium Series}, pages 43--70. American Chemical Society, Washington, DC,
+  1979.
+\newblock \doi{10.1021/bk-1979-0104.ch003}.
+
+\bibitem[Achilias and Kiparissides(1992)]{achilias1992}
+Dimitris~S. Achilias and Costas Kiparissides.
+\newblock Development of a general mathematical framework for modeling
+  diffusion-controlled free-radical polymerization reactions.
+\newblock \emph{Macromolecules}, 25\penalty0 (14):\penalty0 3739--3750, 1992.
+\newblock \doi{10.1021/ma00040a021}.
+
+\bibitem[Beuermann et~al.(1997)Beuermann, Buback, Davis, Gilbert, Hutchinson,
+  Olaj, Russell, Schweer, and van Herk]{beuermann1997}
+Sabine Beuermann, Michael Buback, Thomas~P. Davis, Robert~G. Gilbert, Robin~A.
+  Hutchinson, Oskar~F. Olaj, Gregory~T. Russell, J{\"u}rgen Schweer, and
+  Alex~M. van Herk.
+\newblock Critically evaluated rate coefficients for free-radical
+  polymerization, 2. propagation rate coefficients for methyl methacrylate.
+\newblock \emph{Macromolecular Chemistry and Physics}, 198\penalty0
+  (5):\penalty0 1545--1560, 1997.
+\newblock \doi{10.1002/macp.1997.021980518}.
+
+\bibitem[Beuermann et~al.(2000)Beuermann, Buback, Davis, Gilbert, Hutchinson,
+  Kajiwara, Klumperman, and Russell]{beuermann2000bma}
+Sabine Beuermann, Michael Buback, Thomas~P. Davis, Robert~G. Gilbert, Robin~A.
+  Hutchinson, Atsushi Kajiwara, Bert Klumperman, and Gregory~T. Russell.
+\newblock Critically evaluated rate coefficients for free-radical
+  polymerization, 3. propagation rate coefficients for alkyl methacrylates.
+\newblock \emph{Macromolecular Chemistry and Physics}, 201\penalty0
+  (12):\penalty0 1355--1364, 2000.
+\newblock
+  \doi{10.1002/1521-3935(20000801)201:12<1355::AID-MACP1355>3.0.CO;2-Q}.
+
+\bibitem[Acklam(2003)]{acklam2003}
+Peter~J. Acklam.
+\newblock An algorithm for computing the inverse normal cumulative distribution
+  function.
+\newblock Numerical algorithm note (relative error $< 1.15 \times 10^{-9}$),
+  2003.
+
+\bibitem[Einstein(1905)]{einstein1905}
+Albert Einstein.
+\newblock {\"U}ber die von der molekularkinetischen {T}heorie der {W}{\"a}rme
+  geforderte {B}ewegung von in ruhenden {F}l{\"u}ssigkeiten suspendierten
+  {T}eilchen.
+\newblock \emph{Annalen der Physik}, 322\penalty0 (8):\penalty0 549--560, 1905.
+\newblock \doi{10.1002/andp.19053220806}.
+
+\bibitem[Port and Stone(1978)]{port1978}
+Sidney~C. Port and Charles~J. Stone.
+\newblock \emph{Brownian Motion and Classical Potential Theory}.
+\newblock Academic Press, New York, 1978.
+\newblock ISBN 978-0-12-561850-2.
+
+\end{thebibliography}

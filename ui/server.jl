@@ -42,7 +42,7 @@ function dict_to_sim_config(payload::Dict{String, Any})
     return SimConfig(
         layers = layers,
         reaction_temp_c = num_val(payload, "reaction_temp_c", 70.0),
-        t_monomer_c = num_val(payload, "t_monomer_c", 106.0),
+        t_monomer_c = num_val(payload, "t_monomer_c", -106.0),
         use_fox_tg = bool_val(payload, "use_fox_tg", false),
         start_wp_time = max(0.0, num_val(payload, "start_wp_time", 0.0)),
         end_wp_time = max(1e-6, num_val(payload, "end_wp_time", 1800.0)),

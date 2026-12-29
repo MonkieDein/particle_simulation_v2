@@ -242,7 +242,7 @@ end
 Base.@kwdef struct SimConfig
     layers::Vector{LayerSpec}
     reaction_temp_c::Float64 = 70.0
-    t_monomer_c::Float64 = 106.0
+    t_monomer_c::Float64 = -106.0
     use_fox_tg::Bool = false
     start_wp_time::Float64 = 0.0
     end_wp_time::Float64 = 1800.0
@@ -498,6 +498,9 @@ function advance_radical_multilayer!(
                             break
                         end
                     end
+                    if dot3(v, n_inward) <= 0.0
+                        v = v - (2.0 * dot3(n_inward, v)) * n_inward
+                    end
                 else # :random (3D Gaussian pointing inward)
                     for _ in 1:64
                         v_cand = random_gaussian_vec3(rng, σx)
@@ -683,15 +686,16 @@ function _simulate_chunk!(
                         mw = cfg.mw, kp_A = cfg.kp_A, kp_Ea = cfg.kp_Ea
                     )
                     dt_to_prop = isfinite(dt_prop_loc) ? ((1.0 - prop_hazard) * dt_prop_loc) : Inf
-                    if dt_to_prop <= rem_tau && (zmer - cfg.zmer_init) < cfg.n_prop_steps
-                        if dt_to_prop > 0.0
+                    if dt_to_prop <= rem_tau + 1e-11 * tau && (zmer - cfg.zmer_init) < cfg.n_prop_steps
+                        dt_pre = min(rem_tau, max(0.0, dt_to_prop))
+                        if dt_pre > 0.0
                             p, v, layer_idx, σx, seg_min = advance_radical_multilayer!(
-                                p, v, layer_idx, σx, zmer, t_cur, dt_to_prop, tau,
+                                p, v, layer_idx, σx, zmer, t_cur, dt_pre, tau,
                                 r_inner, R_particle, r_rad, cfg, local_dwell_l, local_dwell_b, rng
                             )
                             min_depth = min(min_depth, seg_min)
-                            t_cur += dt_to_prop
-                            rem_tau -= dt_to_prop
+                            t_cur += dt_pre
+                            rem_tau -= dt_pre
                         end
                         zmer += 1
                         prop_hazard = 0.0

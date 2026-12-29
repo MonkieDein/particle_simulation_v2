@@ -264,7 +264,7 @@
     return {
       layers: cleanLayers,
       reaction_temp_c: numOr($("inpRxnTemp").value, 70.0),
-      t_monomer_c: numOr($("inpTMonomer").value, 106.0),
+      t_monomer_c: numOr($("inpTMonomer").value, -106.0),
       use_fox_tg: $("inpUseFoxTg").checked,
       start_wp_time: Math.max(0, numOr($("inpStartWpTime").value, 0.0)),
       end_wp_time: Math.max(1e-5, numOr($("inpEndWpTime").value, 1800.0)),
@@ -606,7 +606,7 @@
     const rxnTemp = numOr($("inpRxnTemp").value, 70.0);
     const zmerInit = Math.max(1, Math.round(numOr($("inpZmerInit").value, 4)));
     const useFox = $("inpUseFoxTg").checked;
-    const tMon = numOr($("inpTMonomer").value, 106.0);
+    const tMon = numOr($("inpTMonomer").value, -106.0);
     const L = appState.layers.length;
 
     appState.layers.forEach((layer, idx) => {
@@ -856,7 +856,7 @@
     const rxnTemp = numOr($("inpRxnTemp").value, 70.0);
     const zmerInit = Math.max(1, Math.round(numOr($("inpZmerInit").value, 4)));
     const useFox = $("inpUseFoxTg").checked;
-    const tMon = numOr($("inpTMonomer").value, 106.0);
+    const tMon = numOr($("inpTMonomer").value, -106.0);
     const layers = appState.layers;
     const L = layers.length;
     const Rp = layers[L - 1].r_outer || 1.0;
@@ -1099,7 +1099,7 @@
     const z0 = Math.max(1, Math.round(numOr($("inpZmerInit").value, 4)));
     const nProp = Math.max(1, Math.round(numOr($("inpNProp").value, 25)));
     const useFox = $("inpUseFoxTg").checked;
-    const tMon = numOr($("inpTMonomer").value, 106.0);
+    const tMon = numOr($("inpTMonomer").value, -106.0);
     const metric = appState.profileMetric;
 
     const valsInit = [];

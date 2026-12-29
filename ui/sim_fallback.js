@@ -161,7 +161,7 @@
       };
     }
     const rxnTemp = Number(payload.reaction_temp_c ?? 70.0);
-    const tMon = Number(payload.t_monomer_c ?? 106.0);
+    const tMon = Number(payload.t_monomer_c ?? -106.0);
     const useFox = Boolean(payload.use_fox_tg);
     const startWpT = Math.max(0.0, Number(payload.start_wp_time ?? 0.0));
     const endWpT = Math.max(1e-6, Number(payload.end_wp_time ?? 1800.0));
@@ -244,7 +244,7 @@
     }
     const RParticle = rOuter[L - 1];
     const rxnTemp = Number(payload.reaction_temp_c ?? 70.0);
-    const tMon = Number(payload.t_monomer_c ?? 106.0);
+    const tMon = Number(payload.t_monomer_c ?? -106.0);
     const useFox = Boolean(payload.use_fox_tg);
     const startWpT = Math.max(0.0, Number(payload.start_wp_time ?? 0.0));
     const endWpT = Math.max(1e-6, Number(payload.end_wp_time ?? 1800.0));
@@ -475,6 +475,10 @@
                   break;
                 }
               }
+              const dp = nix * state.vx + niy * state.vy + niz * state.vz;
+              if (dp <= 0.0) {
+                state.vx -= 2.0 * dp * nix; state.vy -= 2.0 * dp * niy; state.vz -= 2.0 * dp * niz;
+              }
             } else {
               for (let k = 0; k < 64; k++) {
                 const cx = state.sig * rng.randn(), cy = state.sig * rng.randn(), cz = state.sig * rng.randn();
@@ -595,12 +599,13 @@
             const [wpLoc] = layerWpAndD(state.lIdx, tCur, zmer);
             const dtPropLoc = propagationIntervalSec(wpLoc, rxnTemp, mw, kpA, kpEa);
             const dtToProp = Number.isFinite(dtPropLoc) ? (1.0 - propHazard) * dtPropLoc : Infinity;
-            if (dtToProp <= remTau && (zmer - zmerInit) < nProp) {
-              if (dtToProp > 0.0) {
-                const segM = advanceMultilayer(zmer, tCur, dtToProp, rng);
+            if (dtToProp <= remTau + 1e-11 * tau && (zmer - zmerInit) < nProp) {
+              const dtPre = Math.min(remTau, Math.max(0.0, dtToProp));
+              if (dtPre > 0.0) {
+                const segM = advanceMultilayer(zmer, tCur, dtPre, rng);
                 if (segM < minDepth) minDepth = segM;
-                tCur += dtToProp;
-                remTau -= dtToProp;
+                tCur += dtPre;
+                remTau -= dtPre;
               }
               zmer += 1;
               propHazard = 0.0;
