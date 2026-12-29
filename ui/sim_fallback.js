@@ -147,6 +147,82 @@
     return idx;
   }
 
+  const DEFAULT_STEP_CAP = 50000;
+  const HARD_STEP_CEILING = 10000000;
+
+  function estimateStepPlan(payload) {
+    const rawLayers = payload.layers || [];
+    const L = rawLayers.length;
+    if (L === 0) {
+      return {
+        totalTimeSec: 0, dRadMax: 0, requestedSteps: 1000, cappedSteps: 1000,
+        exceedsCap: false, stepCap: DEFAULT_STEP_CAP, rmsStepRequestedNm: 0,
+        rmsStepCappedNm: 0, maxStepRequestedNm: 0, maxStepCappedNm: 0
+      };
+    }
+    const rxnTemp = Number(payload.reaction_temp_c ?? 70.0);
+    const tMon = Number(payload.t_monomer_c ?? 106.0);
+    const useFox = Boolean(payload.use_fox_tg);
+    const startWpT = Math.max(0.0, Number(payload.start_wp_time ?? 0.0));
+    const endWpT = Math.max(1e-6, Number(payload.end_wp_time ?? 1800.0));
+    const mw = Math.max(1.0, Number(payload.mw ?? 142.2));
+    const kpA = Math.max(1.0, Number(payload.kp_A ?? 2.673e6));
+    const kpEa = Math.max(0.0, Number(payload.kp_Ea ?? 22.36e3));
+    const zmerInit = Math.max(1, Math.round(Number(payload.zmer_init ?? 4)));
+    const nProp = Math.max(1, Math.round(Number(payload.n_prop_steps ?? 20)));
+    const tauMode = payload.tau_mode || "fixed_steps";
+    const conf = Number(payload.step_confidence ?? 0.90);
+
+    const wpInits = rawLayers.map((l) => Math.min(0.999999, Math.max(0.0, Number(l.wp_init ?? 0.8))));
+    const wpEnds = rawLayers.map((l) => Math.min(1.0, Math.max(0.0, Number(l.wp_end ?? 1.0))));
+    const dRadInit = rawLayers.map((l, k) => {
+      const effTg = useFox ? foxTgCelsius(wpInits[k], Number(l.tg ?? 45.1), tMon) : Number(l.tg ?? 45.1);
+      return radicalDiffusionNm2s(wpInits[k], rxnTemp - effTg, zmerInit);
+    });
+    const dRadMax = Math.max(...dRadInit);
+
+    let tSched = 0.0;
+    for (let k = 0; k < nProp; k++) {
+      const wp = wpPiecewiseLinear(wpInits[L - 1], wpEnds[L - 1], startWpT, endWpT, tSched);
+      const dtp = propagationIntervalSec(wp, rxnTemp, mw, kpA, kpEa);
+      if (!Number.isFinite(dtp) || dtp > 1e9) break;
+      tSched += dtp;
+    }
+    if (tSched <= 0.0) {
+      const minWp = Math.min(...wpInits);
+      const dtp = propagationIntervalSec(Math.min(0.999, minWp), rxnTemp, mw, kpA, kpEa);
+      tSched = dtp * nProp;
+    }
+
+    let requestedSteps;
+    if (tauMode === "adaptive_step") {
+      const tauEst = minTimeForStepsize(Math.max(0.1, Number(payload.max_step_nm ?? 30.0)), dRadMax, conf);
+      const raw = Number.isFinite(tauEst) && tauEst > 0 ? Math.ceil(tSched / tauEst) : DEFAULT_STEP_CAP;
+      requestedSteps = Math.min(HARD_STEP_CEILING, Math.max(10, raw));
+    } else {
+      requestedSteps = Math.min(HARD_STEP_CEILING, Math.max(10, Math.round(Number(payload.n_time_steps ?? 1000))));
+    }
+    const cappedSteps = Math.min(DEFAULT_STEP_CAP, requestedSteps);
+    const tauReq = tSched / requestedSteps;
+    const tauCap = tSched / cappedSteps;
+    const zQ = normalQuantileUpper(conf);
+    const rmsStepRequestedNm = Math.sqrt(6.0 * dRadMax * tauReq);
+    const rmsStepCappedNm = Math.sqrt(6.0 * dRadMax * tauCap);
+
+    return {
+      totalTimeSec: tSched,
+      dRadMax,
+      requestedSteps,
+      cappedSteps,
+      exceedsCap: requestedSteps > DEFAULT_STEP_CAP,
+      stepCap: DEFAULT_STEP_CAP,
+      rmsStepRequestedNm,
+      rmsStepCappedNm,
+      maxStepRequestedNm: zQ * rmsStepRequestedNm,
+      maxStepCappedNm: zQ * rmsStepCappedNm
+    };
+  }
+
   function runSimulationJS(payload) {
     const t0 = performance.now();
     const rawLayers = payload.layers || [];
@@ -214,15 +290,20 @@
     }
     const TTotal = tSched;
 
-    let nSteps;
+    const allowStepOverride = Boolean(payload.allow_step_override);
+    const dMax = Math.max(...layerDRadInit);
+    let requestedSteps;
     if (tauMode === "adaptive_step") {
-      const dMax = Math.max(...layerDRadInit);
       const tauEst = minTimeForStepsize(Math.max(0.1, Number(payload.max_step_nm ?? 30.0)), dMax, Number(payload.step_confidence ?? 0.90));
-      nSteps = Math.min(50000, Math.max(10, Math.ceil(TTotal / tauEst)));
+      const rawReq = Number.isFinite(tauEst) && tauEst > 0 ? Math.ceil(TTotal / tauEst) : DEFAULT_STEP_CAP;
+      requestedSteps = Math.min(HARD_STEP_CEILING, Math.max(10, rawReq));
     } else {
-      nSteps = Math.min(50000, Math.max(10, Math.round(Number(payload.n_time_steps ?? 1000))));
+      requestedSteps = Math.min(HARD_STEP_CEILING, Math.max(10, Math.round(Number(payload.n_time_steps ?? 1000))));
     }
+    const stepsWereClamped = !allowStepOverride && requestedSteps > DEFAULT_STEP_CAP;
+    const nSteps = stepsWereClamped ? DEFAULT_STEP_CAP : requestedSteps;
     const tau = TTotal / nSteps;
+    const rmsStepInitNm = Math.sqrt(6.0 * dMax * tau);
 
     const maxFrames = Math.min(nSteps + 1, Math.max(10, Math.round(Number(payload.max_recorded_frames ?? 150))));
     const frameStepSet = new Set();
@@ -592,6 +673,10 @@
       total_time_sec: TTotal,
       tau_sec: tau,
       n_steps: nSteps,
+      requested_n_steps: requestedSteps,
+      steps_were_clamped: stepsWereClamped,
+      step_cap: DEFAULT_STEP_CAP,
+      rms_step_init_nm: rmsStepInitNm,
       layer_r_inner: Array.from(rInner),
       layer_r_outer: Array.from(rOuter),
       layer_tg: Array.from(layerTg),
@@ -618,11 +703,13 @@
   }
 
   global.BrowserSimEngine = {
+    DEFAULT_STEP_CAP,
     log10DMonomer,
     foxTgCelsius,
     radicalDiffusionNm2s,
     propagationIntervalSec,
     wpPiecewiseLinear,
+    estimateStepPlan,
     runSimulationJS
   };
 })(window);

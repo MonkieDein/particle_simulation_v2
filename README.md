@@ -368,12 +368,36 @@ Not sure which knob to turn? Use this quick guide:
 
 | Goal or question | Recommended setting |
 |---|---|
-| **Fast interactive tweaking** | `N = 500–1,000` radicals, `N_steps = 1,000` (~45 ms on Julia). |
+| **Fast interactive tweaking (`final_r`, dwell, barrier checks)** | `N = 500–1,000` radicals, `N_steps = 1,000` (~45 ms on Julia). |
 | **Smooth publication histograms & quantiles** | `N = 5,000–25,000` radicals on the Julia engine (~0.2–1.1 s). |
-| **Very thin barrier shells (1–3 nm)** | Switch `Time Step (τ) Mode` to **Adaptive Max Step Size** (e.g., `5–15 nm`) or increase `N_steps` to `2,000–5,000`, then confirm dots match rings in **RMS Velocity**. |
+| **Quantitative `minDepth` near the particle core** | Switch `Time Step (τ) Mode` to **Adaptive Max Step Size** (e.g., `max_step_nm = 5–15 nm`) or raise `N_steps` (`10,000–100,000` on Julia) so the RMS step length `ℓ₀` is smaller than the radial accuracy you need. |
+| **Very thin barrier shells (1–3 nm)** | Use **Adaptive Max Step Size** or higher `N_steps`, then confirm cyan dots sit inside amber rings in **RMS Velocity**. |
 | **My `Tg` values are dry polymer `Tg` (no monomer)** | Check **Plasticize layer Tg(wp) dynamically via Fox Equation** so dissolved monomer (`1 − wp`) softens each layer automatically. Leave unchecked if your `Tg` values already match fixed-`Tg` literature setups. |
 | **Layers have very different `wp_init` values** | Keep **Per-Layer Local Wp** selected so a radical entering a monomer-poor core (`wp = 0.92`) grows more slowly than one in a swollen outer shell (`wp = 0.72`). |
 | **Exact reproducible figures for a paper** | Set **Random Seed** to any non-zero integer (e.g., `42`), then click **Save Config** or **Export .jl**. |
+
+### 📏 Time-Step Accuracy: Why Lower `N_steps` Overestimates `minDepth`
+
+Every Monte Carlo step advances a radical along a straight 3D chord of typical RMS length $\ell_{\text{step}} = \sqrt{6 D_{\text{rad}} \tau}$ and records the closest point along that chord to the centre (`r = 0`).
+
+- **Final position (`final_r`) and layer dwell times** converge quickly (already accurate around `N_steps = 1,000`).
+- **Deepest penetration (`minDepth`) is sensitive to step size:** when `N_steps` is too low, each straight chord is longer than the distance to the origin and skips over sub-step Brownian excursions that dip closer to `r = 0`—**causing `minDepth` to be systematically overestimated** (less penetration than true continuous 3D Brownian motion).
+
+Measured convergence on the default 10-layer preset (`N = 10,000` radicals, 16-thread Julia):
+
+| `N_steps` | Time step `τ` | Init RMS step `ℓ₀` | `minDepth` Median | `final_r` Median | Core (L1) Dwell | Runtime (16T Julia) |
+|---:|---:|---:|---:|---:|---:|---:|
+| **10** | 2.70 ms | ~533 nm | **26.64 nm** *(large bias)* | 70.01 nm | 3.99 ms | 57 ms |
+| **1,000** | 27.0 µs | ~53.3 nm | **8.27 nm** | 66.90 nm | 4.97 ms | 0.40 s |
+| **100,000** | 0.27 µs | ~5.3 nm | **3.88 nm** *(near 3D limit)* | 65.96 nm | 5.15 ms | 17.2 s |
+
+*(Because 3D Brownian motion is transient, `minDepth` does **not** shrink to 0 forever—it converges to a finite physical limit once `ℓ₀` becomes small relative to `minDepth`.)*
+
+### 🧭 Choosing `Fixed Step Count` vs. `Adaptive Max Step Size` & Overriding the 50,000-Step Cap
+
+- **Fixed Step Count (`T / N_steps`):** Best for fast, predictable runtimes when exploring trends, final positions, and dwell times. Watch the live **step resolution readout** right underneath the input (`ℓ₀ ≈ ... nm`) to see how coarse or fine your chords are.
+- **Adaptive Max Step Size (`max_step_nm`):** Automatically computes $\tau$ so that **90% of initial 3D steps stay shorter than your chosen `max_step_nm`**. Note that required steps scale quadratically ($N_{\text{steps}} \propto 1 / \text{max\_step\_nm}^2$), so halving `max_step_nm` requires **4×** more steps.
+- **No silent clamping — interactive override prompt:** Whenever your setup (in either mode) requires more than the default **50,000-step** safety cap, the Web UI pops up a confirmation dialog comparing the **spatial step resolution (`ℓ₀`)** and **estimated completion time** for both **Capped (50,000)** and **Full Override**, letting you decide based on your accuracy needs and compute budget. In headless Julia scripts, pass `allow_step_override = true` in `SimConfig` to run above 50,000 steps without clamping.
 
 ---
 
@@ -453,7 +477,9 @@ cfg = SimConfig(
     zmer_init       = 4,
     n_prop_steps    = 100,
     prop_mode       = :local,   # :local (per-layer Wp) or :global (outer-layer Wp)
+    tau_mode        = :fixed_steps, # or :adaptive_step with max_step_nm = 10.0
     n_time_steps    = 1000,
+    allow_step_override = false, # set true to exceed the default 50,000-step safety cap
     seed            = 42,       # deterministic reproducibility
 )
 

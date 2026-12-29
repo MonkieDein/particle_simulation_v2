@@ -277,9 +277,10 @@
       n_prop_steps: Math.max(1, Math.round(numOr($("inpNProp").value, 25))),
       prop_mode: $("inpPropMode").value,
       tau_mode: $("inpTauMode").value,
-      n_time_steps: Math.max(20, Math.round(numOr($("inpNSteps").value, 1000))),
-      max_step_nm: Math.max(0.2, numOr($("inpMaxStepNm").value, 30.0)),
+      n_time_steps: Math.max(10, Math.round(numOr($("inpNSteps").value, 1000))),
+      max_step_nm: Math.max(0.1, numOr($("inpMaxStepNm").value, 30.0)),
       step_confidence: 0.90,
+      allow_step_override: false,
       init_mode: $("inpInitMode").value,
       custom_init_radius_nm: Math.max(0, numOr($("inpCustomInitR").value, 0.0)),
       wall_collide: $("inpWallCollide").value,
@@ -704,6 +705,129 @@
   function refreshLivePreviews() {
     drawProfileCanvas();
     drawParticleCanvas();
+    updateStepResolutionHint();
+  }
+
+  function formatDurationHuman(sec) {
+    if (!Number.isFinite(sec) || sec <= 0) return "< 0.1 s";
+    if (sec < 0.1) return "< 0.1 s";
+    if (sec < 10) return `~${sec.toFixed(1)} s`;
+    if (sec < 90) return `~${Math.round(sec)} s`;
+    if (sec < 3600) return `~${(sec / 60).toFixed(1)} min`;
+    return `~${(sec / 3600).toFixed(1)} hr`;
+  }
+
+  function estimateRuntimeSeconds(nRadicals, nSteps, nLayers, useJulia, juliaThreads) {
+    // Calibrated to measured benchmarks on 6- and 10-layer particles (N=10,000, N_steps=1,000..100,000)
+    const layerFactor = 0.40 + 0.06 * Math.max(1, nLayers);
+    const totalRadSteps = Math.max(1, nRadicals) * Math.max(1, nSteps);
+    if (useJulia) {
+      const threads = Math.max(1, juliaThreads || 4);
+      // ~1.7e-8 s per radical-step on 16 threads for 10 layers (layerFactor = 1.0)
+      const secPerRadStep16T = nSteps >= 20000 ? 1.75e-8 : 3.2e-8;
+      return 0.025 + totalRadSteps * secPerRadStep16T * layerFactor * (16 / threads);
+    }
+    // Single-threaded Browser JS (~9.3e-7 s per radical-step for 10 layers)
+    return 0.015 + totalRadSteps * 9.3e-7 * layerFactor;
+  }
+
+  function updateStepResolutionHint() {
+    const el = $("stepResolutionHint");
+    if (!el || !window.BrowserSimEngine || !window.BrowserSimEngine.estimateStepPlan) return;
+    const payload = readConfigPayload();
+    const plan = window.BrowserSimEngine.estimateStepPlan(payload);
+    const useJulia = $("engineSelect").value !== "browser" && Boolean(appState.juliaBackendUrl);
+    const threads = appState.juliaInfo ? appState.juliaInfo.threads : 1;
+    const etaStr = formatDurationHuman(estimateRuntimeSeconds(payload.n_radicals, plan.requestedSteps, payload.layers.length, useJulia, threads));
+
+    const stepsTxt = plan.requestedSteps.toLocaleString();
+    const rmsTxt = plan.rmsStepRequestedNm >= 100
+      ? plan.rmsStepRequestedNm.toFixed(0)
+      : plan.rmsStepRequestedNm.toFixed(1);
+
+    if (plan.exceedsCap) {
+      el.className = "step-hint warn";
+      el.innerHTML = `<strong>${stepsTxt} steps</strong> (init RMS step ℓ₀ ≈ <strong>${rmsTxt} nm</strong>) exceeds the default <strong>${plan.stepCap.toLocaleString()}</strong> cap — est. <strong>${etaStr}</strong>. Pressing Run will prompt you to override or run capped.`;
+    } else if (plan.rmsStepRequestedNm > 25) {
+      el.className = "step-hint warn";
+      el.innerHTML = `<strong>${stepsTxt} steps</strong> • init RMS step ℓ₀ ≈ <strong>${rmsTxt} nm</strong> (est. ${etaStr}). Coarse step: <code>final_r</code> &amp; dwell converge fast, but <code>minDepth</code> may be overestimated — raise steps or use <b>Adaptive Max Step</b> for tighter core accuracy.`;
+    } else {
+      el.className = "step-hint";
+      el.innerHTML = `<strong>${stepsTxt} steps</strong> • init RMS step ℓ₀ ≈ <strong>${rmsTxt} nm</strong> (90% ≤ ${plan.maxStepRequestedNm.toFixed(1)} nm) • est. <strong>${etaStr}</strong>`;
+    }
+  }
+
+  function promptStepCapOverride(plan, payload) {
+    return new Promise((resolve) => {
+      const modal = $("stepCapModal");
+      const useJulia = $("engineSelect").value !== "browser" && Boolean(appState.juliaBackendUrl);
+      const threads = appState.juliaInfo ? appState.juliaInfo.threads : 1;
+      const nL = payload.layers.length;
+
+      const etaFullSec = estimateRuntimeSeconds(payload.n_radicals, plan.requestedSteps, nL, useJulia, threads);
+      const etaCapSec = estimateRuntimeSeconds(payload.n_radicals, plan.cappedSteps, nL, useJulia, threads);
+      const engineName = useJulia
+        ? `Julia v${appState.juliaInfo.julia_version} (${threads} threads)`
+        : "Browser JS (1 thread)";
+
+      const modeReason = payload.tau_mode === "adaptive_step"
+        ? `Adaptive Max Step Size (${payload.max_step_nm} nm)`
+        : `Fixed Step Count`;
+
+      $("stepCapModalDesc").innerHTML =
+        `Your <b>${modeReason}</b> configuration requires <b>${plan.requestedSteps.toLocaleString()} steps</b> across ` +
+        `<b>${payload.n_radicals.toLocaleString()} radicals</b>, which exceeds the default <b>${plan.stepCap.toLocaleString()}-step</b> safety cap. ` +
+        `Choose whether to run at full resolution or clamp to the default cap on <b>${engineName}</b>:`;
+
+      $("capFullSteps").textContent = `${plan.requestedSteps.toLocaleString()} steps`;
+      $("capFullRes").textContent = `Init RMS step ℓ₀ ≈ ${plan.rmsStepRequestedNm.toFixed(2)} nm (90% ≤ ${plan.maxStepRequestedNm.toFixed(1)} nm)`;
+      $("capFullEta").textContent = `Est. time: ${formatDurationHuman(etaFullSec)}`;
+
+      $("capCappedSteps").textContent = `${plan.cappedSteps.toLocaleString()} steps`;
+      $("capCappedRes").textContent = `Init RMS step ℓ₀ ≈ ${plan.rmsStepCappedNm.toFixed(2)} nm (90% ≤ ${plan.maxStepCappedNm.toFixed(1)} nm)`;
+      $("capCappedEta").textContent = `Est. time: ${formatDurationHuman(etaCapSec)}`;
+
+      $("btnCapOverride").textContent = `Override & Run Full (${plan.requestedSteps.toLocaleString()})`;
+      $("btnCapRunCapped").textContent = `Run Capped (${plan.cappedSteps.toLocaleString()})`;
+
+      const noteEl = $("stepCapModalNote");
+      if (!useJulia) {
+        noteEl.className = "modal-note js-warn";
+        noteEl.innerHTML =
+          `<b>Browser JS warning:</b> Browser JavaScript runs synchronously on 1 UI thread, so runs over ~10 seconds will temporarily pause page interactions. ` +
+          `For large high-resolution runs, use the local multi-threaded Julia engine (~20× faster) from ` +
+          `<a class="perf-github-link" href="${GITHUB_REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>.`;
+      } else {
+        noteEl.className = "modal-note";
+        noteEl.innerHTML =
+          `<b>Accuracy note:</b> Smaller step lengths (ℓ₀) reduce straight-chord <code>minDepth</code> overestimation near the particle core. ` +
+          `Memory stays constant because outputs downsample to 150 frames; the Julia backend runs in the background without freezing your browser.`;
+      }
+
+      function cleanup(choice) {
+        modal.classList.add("hidden");
+        $("btnCapOverride").removeEventListener("click", onOverride);
+        $("btnCapRunCapped").removeEventListener("click", onCapped);
+        $("btnCapCancel").removeEventListener("click", onCancel);
+        $("btnCapClose").removeEventListener("click", onCancel);
+        modal.removeEventListener("click", onBackdrop);
+        window.removeEventListener("keydown", onKey);
+        resolve(choice);
+      }
+      const onOverride = () => cleanup("override");
+      const onCapped = () => cleanup("capped");
+      const onCancel = () => cleanup("cancel");
+      const onBackdrop = (e) => { if (e.target === modal) cleanup("cancel"); };
+      const onKey = (e) => { if (e.key === "Escape") cleanup("cancel"); };
+
+      $("btnCapOverride").addEventListener("click", onOverride);
+      $("btnCapRunCapped").addEventListener("click", onCapped);
+      $("btnCapCancel").addEventListener("click", onCancel);
+      $("btnCapClose").addEventListener("click", onCancel);
+      modal.addEventListener("click", onBackdrop);
+      window.addEventListener("keydown", onKey);
+      modal.classList.remove("hidden");
+    });
   }
 
   // --- High-DPI Canvas Helper ---
@@ -1445,14 +1569,23 @@
   // ============================================================================
   // Simulation Execution & KPI Updates
   // ============================================================================
-  async function runSimulation() {
+  async function runSimulation(opts = {}) {
+    const payload = readConfigPayload();
+    if (!opts.skipCapPrompt && window.BrowserSimEngine && window.BrowserSimEngine.estimateStepPlan) {
+      const plan = window.BrowserSimEngine.estimateStepPlan(payload);
+      if (plan.exceedsCap) {
+        const decision = await promptStepCapOverride(plan, payload);
+        if (decision === "cancel") return;
+        payload.allow_step_override = (decision === "override");
+      }
+    }
+
     const btn = $("btnRunSim");
     const origText = btn.textContent;
     btn.disabled = true;
     btn.textContent = "⏳ Running Simulation...";
 
     try {
-      const payload = readConfigPayload();
       const mode = $("engineSelect").value;
       let result = null;
 
@@ -1506,7 +1639,15 @@
 
   function updateKPIs(res) {
     $("kpiTime").textContent = formatTime(res.total_time_sec);
-    $("kpiTimeSub").textContent = `${res.n_steps} steps • τ = ${formatTime(res.tau_sec)}`;
+    const timeSub = $("kpiTimeSub");
+    const rmsTxt = Number.isFinite(res.rms_step_init_nm) ? ` • ℓ₀ ≈ ${res.rms_step_init_nm.toFixed(1)} nm` : "";
+    if (res.steps_were_clamped && res.requested_n_steps) {
+      timeSub.className = "kpi-sub clamped";
+      timeSub.textContent = `Capped ${res.n_steps.toLocaleString()}/${res.requested_n_steps.toLocaleString()} steps • τ = ${formatTime(res.tau_sec)}`;
+    } else {
+      timeSub.className = "kpi-sub";
+      timeSub.textContent = `${res.n_steps.toLocaleString()} steps • τ = ${formatTime(res.tau_sec)}${rmsTxt}`;
+    }
 
     const q = res.frame_depth_quantiles;
     const lastF = res.frame_times.length - 1;
@@ -1605,7 +1746,7 @@ cfg = SimConfig(
     prop_mode = :${cfg.prop_mode},
     tau_mode = :${cfg.tau_mode},
     n_time_steps = ${cfg.n_time_steps},
-    max_step_nm = ${cfg.max_step_nm},
+    max_step_nm = ${cfg.max_step_nm},${(cfg.n_time_steps > 50000 || cfg.tau_mode === "adaptive_step") ? "\n    allow_step_override = true," : ""}
     init_mode = :${cfg.init_mode},
     wall_collide = :${cfg.wall_collide},
     each_step = :${cfg.each_step},
@@ -1625,6 +1766,7 @@ writedlm("simulation_min_depths.csv", result.final_min_depth, ',')
     $("boxFixedSteps").classList.toggle("hidden", tauMode !== "fixed_steps");
     $("boxAdaptiveStep").classList.toggle("hidden", tauMode !== "adaptive_step");
     $("boxCustomRadius").classList.toggle("hidden", $("inpInitMode").value !== "custom_radius");
+    updateStepResolutionHint();
   }
 
   function bindSegmented(id, onSelect) {
@@ -1639,7 +1781,10 @@ writedlm("simulation_min_depths.csv", result.final_min_depth, ',')
   }
 
   function initEvents() {
-    $("engineSelect").addEventListener("change", () => updateEngineBadge());
+    $("engineSelect").addEventListener("change", () => {
+      updateEngineBadge();
+      updateStepResolutionHint();
+    });
 
     $("presetSelect").addEventListener("change", (e) => {
       if (e.target.value) {
@@ -1753,13 +1898,18 @@ writedlm("simulation_min_depths.csv", result.final_min_depth, ',')
     ].forEach((id) => {
       $(id).addEventListener("change", () => {
         markConfigModified();
+        updateStepResolutionHint();
       });
+    });
+
+    ["inpNSteps", "inpMaxStepNm", "inpNRadicals"].forEach((id) => {
+      $(id).addEventListener("input", updateStepResolutionHint);
     });
 
     $("inpTauMode").addEventListener("change", syncConditionalFields);
     $("inpInitMode").addEventListener("change", syncConditionalFields);
 
-    $("btnRunSim").addEventListener("click", runSimulation);
+    $("btnRunSim").addEventListener("click", () => runSimulation());
     window.addEventListener("keydown", (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
@@ -1916,8 +2066,9 @@ writedlm("simulation_min_depths.csv", result.final_min_depth, ',')
     requestAnimationFrame(animationLoop);
 
     await detectJuliaBackend();
+    updateStepResolutionHint();
     await syncCustomPresetsWithBackend();
-    await runSimulation();
+    await runSimulation({ skipCapPrompt: true });
   }
 
   window.addEventListener("DOMContentLoaded", boot);

@@ -260,6 +260,7 @@ Base.@kwdef struct SimConfig
     n_time_steps::Int = 1000
     max_step_nm::Float64 = 30.0
     step_confidence::Float64 = 0.90
+    allow_step_override::Bool = false # When false, steps > DEFAULT_STEP_CAP (50,000) are clamped with a warning
 
     init_mode::Symbol = :surface_random  # :surface_random, :surface_point, :uniform_volume, :custom_radius
     custom_init_radius_nm::Float64 = 0.0
@@ -279,6 +280,9 @@ struct SimResult
     total_time_sec::Float64
     tau_sec::Float64
     n_steps::Int
+    requested_n_steps::Int
+    steps_were_clamped::Bool
+    rms_step_init_nm::Float64
 
     layer_r_inner::Vector{Float64}
     layer_r_outer::Vector{Float64}
@@ -762,17 +766,28 @@ function run_simulation(cfg::SimConfig)
 
     T_total, global_prop_schedule = compute_reference_schedule(cfg)
 
+    default_step_cap = 50_000
+    hard_step_ceiling = 10_000_000
+    d_rad_max = maximum(layer_d_rad_init)
     if cfg.tau_mode == :adaptive_step
-        d_rad_max = maximum(layer_d_rad_init)
         tau_est = min_time_for_stepsize(cfg.max_step_nm, d_rad_max; confidence = cfg.step_confidence)
-        n_steps_val = clamp(Int(ceil(T_total / tau_est)), 10, 50_000)
-        tau_val = T_total / n_steps_val
+        raw_req = isfinite(tau_est) && tau_est > 0.0 ? ceil(T_total / tau_est) : Float64(default_step_cap)
+        requested_steps = Int(clamp(raw_req, 10.0, Float64(hard_step_ceiling)))
     else
-        n_steps_val = clamp(cfg.n_time_steps, 10, 100_000)
-        tau_val = T_total / n_steps_val
+        requested_steps = clamp(cfg.n_time_steps, 10, hard_step_ceiling)
+    end
+
+    steps_were_clamped = false
+    if !cfg.allow_step_override && requested_steps > default_step_cap
+        steps_were_clamped = true
+        n_steps_val = default_step_cap
+        @warn "Requested $(requested_steps) time steps exceeds default safety cap ($(default_step_cap)); clamped to $(default_step_cap). Pass allow_step_override = true in SimConfig to run all $(requested_steps) steps."
+    else
+        n_steps_val = requested_steps
     end
     n_steps::Int = n_steps_val
-    tau::Float64 = tau_val
+    tau::Float64 = T_total / n_steps
+    rms_step_init_nm::Float64 = sqrt(6.0 * d_rad_max * tau)
 
     # Downsampled frame indices for time-series charts and 3D trajectories
     n_frames_init = min(n_steps + 1, max(2, cfg.max_recorded_frames))
@@ -892,6 +907,9 @@ function run_simulation(cfg::SimConfig)
         T_total,
         tau,
         n_steps,
+        requested_steps,
+        steps_were_clamped,
+        rms_step_init_nm,
         r_inner,
         r_outer,
         layer_tg,
@@ -951,6 +969,9 @@ function generate_julia_script(cfg::SimConfig)
     push!(lines, "    tau_mode = $(repr(cfg.tau_mode)),")
     push!(lines, "    n_time_steps = $(cfg.n_time_steps),")
     push!(lines, "    max_step_nm = $(cfg.max_step_nm),")
+    if cfg.allow_step_override || cfg.n_time_steps > 50_000 || cfg.tau_mode == :adaptive_step
+        push!(lines, "    allow_step_override = true,")
+    end
     push!(lines, "    init_mode = $(repr(cfg.init_mode)),")
     push!(lines, "    wall_collide = $(repr(cfg.wall_collide)),")
     push!(lines, "    each_step = $(repr(cfg.each_step)),")

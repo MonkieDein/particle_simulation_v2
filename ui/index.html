@@ -267,13 +267,14 @@
             </div>
             <div id="boxFixedSteps" class="field">
               <label>Time Steps (N_steps)</label>
-              <input id="inpNSteps" type="number" min="20" max="50000" step="100" value="1000" />
+              <input id="inpNSteps" type="number" min="10" step="100" value="1000" />
             </div>
             <div id="boxAdaptiveStep" class="field hidden">
               <label>Max Step Length (nm)</label>
-              <input id="inpMaxStepNm" type="number" min="0.5" max="200" step="1" value="30.0" />
+              <input id="inpMaxStepNm" type="number" min="0.1" max="200" step="1" value="30.0" />
             </div>
           </div>
+          <div id="stepResolutionHint" class="step-hint"></div>
 
           <div class="form-grid-2" style="margin-top:9px;">
             <div class="field">
@@ -455,6 +456,40 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
+
+  <!-- Step-Cap Override Confirmation Modal -->
+  <div id="stepCapModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="stepCapModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div id="stepCapModalTitle" class="modal-title">⚠️ High Step Count — Override 50,000-Step Cap?</div>
+        <button id="btnCapClose" class="icon-btn" title="Close">×</button>
+      </div>
+      <p id="stepCapModalDesc" class="modal-desc"></p>
+
+      <div class="modal-compare-grid">
+        <div class="modal-option-card highlight">
+          <div class="modal-option-label">Override (Full Resolution)</div>
+          <div id="capFullSteps" class="modal-option-val">—</div>
+          <div id="capFullRes" class="modal-option-meta">—</div>
+          <div id="capFullEta" class="modal-option-eta">Est. time: —</div>
+        </div>
+        <div class="modal-option-card">
+          <div class="modal-option-label">Capped (Default Safety Limit)</div>
+          <div id="capCappedSteps" class="modal-option-val">50,000 steps</div>
+          <div id="capCappedRes" class="modal-option-meta">—</div>
+          <div id="capCappedEta" class="modal-option-eta">Est. time: —</div>
+        </div>
+      </div>
+
+      <div id="stepCapModalNote" class="modal-note"></div>
+
+      <div class="modal-actions">
+        <button id="btnCapCancel" class="btn">Cancel</button>
+        <button id="btnCapRunCapped" class="btn">Run Capped (50,000)</button>
+        <button id="btnCapOverride" class="btn btn-primary">Override &amp; Run Full</button>
+      </div>
+    </div>
+  </div>
 
   <script src="sim_fallback.js"></script>
   <script src="app.js"></script>
