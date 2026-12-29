@@ -6,6 +6,8 @@
 
 A 3D Monte Carlo reaction–diffusion simulator with an interactive Web UI, a multi-threaded Julia engine, and a browser fallback engine that runs with nothing installed.
 
+[![Launch Live Demo](https://img.shields.io/badge/%F0%9F%9A%80_Launch_Live_Web_Demo-Try_in_Browser-0ea5e9?style=for-the-badge)](https://monkiedein.github.io/particle_simulation_v2/)
+
 ![Julia](https://img.shields.io/badge/Julia-1.8%2B-9558B2?logo=julia&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/third--party%20packages-0-10b981)
 ![Engines](https://img.shields.io/badge/engines-Julia%20%2B%20Browser%20JS-38bdf8)
@@ -68,6 +70,12 @@ The key physics is that **each layer can be soft or hard**, depending on its gla
 ---
 
 ## 🚀 Quick Start
+
+### 0. Try the Live Demo right now (zero install)
+
+👉 **[Launch the Interactive Web Demo](https://monkiedein.github.io/particle_simulation_v2/)** — runs completely in your browser via the standalone JavaScript engine (`~0.9 s` for 1,000 radicals), including custom presets, 3D orbit/2D slice views, and `.jl` / `.csv` / `.json` exports.
+
+Want the **~20× faster multi-threaded Julia engine** (for `5,000–50,000` radicals and local `saved_presets.json` syncing)? Follow Steps 1 & 2 below:
 
 ### 1. Install Julia and the requirements
 
@@ -155,6 +163,7 @@ The dashboard has three zones: a **top header**, a **configuration sidebar** on 
 | **Engine dropdown** | Switch between *Auto (Julia Preferred)* and *Browser JS (Compare / Standalone)* to benchmark engines on the fly. |
 | **Quick Switch Config** | Dropdown menu grouping all your **Saved** custom configs and the 6 **Built-in Presets**. |
 | **Export .jl / Export CSV / Save Config / Load Config** | One-click exports and JSON config import — see [Share & reproduce](#-exports). |
+| **GitHub** | Direct link back to the [GitHub repository](https://github.com/MonkieDein/particle_simulation_v2) so Live Demo visitors can inspect the code or download the ~20× faster local Julia version. |
 
 ### ⬅️ Sidebar: building your experiment
 
@@ -461,6 +470,8 @@ Run with `julia --project=. --threads=auto my_script.jl`. *(Tip: omitting `--thr
 
 ```text
 particle_simulation_v2/
+├── .github/workflows/
+│   └── pages.yml           # 🚀 Auto-deploys the Live Demo to GitHub Pages
 ├── code/
 │   └── fastSim.jl          # 🧠 Physics engine: geometry, diffusion model, multi-threaded Monte Carlo
 ├── ui/

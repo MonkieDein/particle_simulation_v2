@@ -38,16 +38,22 @@ html, body {
   overflow: hidden;
 }
 
+body {
+  display: flex;
+  flex-direction: column;
+}
+
 /* Top Navigation Header */
 .app-header {
-  height: 58px;
+  min-height: 58px;
+  flex-shrink: 0;
   background: linear-gradient(90deg, #0e1526 0%, #131d35 100%);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 18px;
-  gap: 14px;
+  padding: 7px 16px;
+  gap: 12px;
 }
 
 .brand {
@@ -89,8 +95,19 @@ html, body {
 .header-controls {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.header-controls .btn {
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
+.header-controls select {
+  padding: 5px 8px;
+  font-size: 12px;
 }
 
 .engine-badge {
@@ -126,7 +143,8 @@ html, body {
 .app-body {
   display: grid;
   grid-template-columns: 465px 1fr;
-  height: calc(100vh - 58px);
+  flex: 1;
+  min-height: 0;
 }
 
 @media (max-width: 1180px) {
@@ -252,6 +270,30 @@ button, select, input {
 
 .btn-danger:hover {
   background: rgba(244, 63, 94, 0.25);
+}
+
+.btn-github {
+  text-decoration: none;
+  background: rgba(56, 189, 248, 0.10);
+  border-color: rgba(56, 189, 248, 0.38);
+  color: #e2e8f0;
+}
+
+.btn-github:hover {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: var(--accent-cyan);
+  color: #ffffff;
+}
+
+.perf-github-link {
+  color: var(--accent-cyan);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.perf-github-link:hover {
+  text-decoration: underline;
+  color: #7dd3fc;
 }
 
 input[type="number"], input[type="text"], select {

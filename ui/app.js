@@ -173,8 +173,23 @@
     showToast._timer = setTimeout(() => el.classList.add("hidden"), 3200);
   }
 
+  const GITHUB_REPO_URL = "https://github.com/MonkieDein/particle_simulation_v2";
+
+  function isLocalHost() {
+    const h = window.location.hostname;
+    return !h || h === "localhost" || h === "127.0.0.1" || h === "[::1]";
+  }
+
   // --- Backend Detection ---
   async function detectJuliaBackend() {
+    // On hosted static deployments (e.g. GitHub Pages), boot straight into Browser JS with no probe delay
+    if (!isLocalHost()) {
+      appState.juliaBackendUrl = null;
+      appState.juliaInfo = null;
+      updateEngineBadge();
+      return false;
+    }
+
     const candidates = [];
     if (window.location.protocol.startsWith("http")) {
       candidates.push(window.location.origin);
@@ -218,9 +233,13 @@
       txt.textContent = `Julia v${appState.juliaInfo.julia_version} • ${appState.juliaInfo.threads} Thread(s)`;
     } else {
       badge.classList.add("js");
-      txt.textContent = appState.juliaInfo
-        ? "Browser JS Engine (Comparison Mode)"
-        : "Browser JS Engine (Standalone)";
+      if (appState.juliaInfo) {
+        txt.textContent = "Browser JS Engine (Comparison Mode)";
+      } else if (!isLocalHost()) {
+        txt.textContent = "Browser JS Engine (Web Demo)";
+      } else {
+        txt.textContent = "Browser JS Engine (Standalone)";
+      }
     }
   }
 
@@ -1502,9 +1521,11 @@
     $("kpiZmerEnd").textContent = `Mean final z-mer: ${zEnd.toFixed(1)}`;
 
     $("kpiPerf").textContent = `${res.elapsed_ms.toFixed(1)} ms`;
-    $("kpiPerfSub").textContent = res.engine === "julia"
-      ? `Julia v${res.julia_version} (${res.threads_used} threads)`
-      : `Browser JS Engine (1 thread)`;
+    if (res.engine === "julia") {
+      $("kpiPerfSub").textContent = `Julia v${res.julia_version} (${res.threads_used} threads)`;
+    } else {
+      $("kpiPerfSub").innerHTML = `Browser JS (1 thread) • <a class="perf-github-link" href="${GITHUB_REPO_URL}" target="_blank" rel="noopener noreferrer" title="Download the local multi-threaded Julia engine (~20× faster)">20× faster in Julia ↗</a>`;
+    }
   }
 
   function updatePlaybackReadout() {
