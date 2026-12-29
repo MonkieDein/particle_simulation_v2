@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Multi-Layer Particle Radical Diffusion Simulator</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Top Header -->
+  <header class="app-header">
+    <div class="brand">
+      <div class="brand-icon"></div>
+      <div>
+        <div class="brand-title">Multi-Layer Particle Radical Diffusion Simulator</div>
+        <div class="brand-subtitle">3D Monte Carlo Reaction-Diffusion in Concentric Polymer Latex Particles</div>
+      </div>
+    </div>
+
+    <div class="header-controls">
+      <div id="engineBadge" class="engine-badge">
+        <span class="engine-dot"></span>
+        <span id="engineStatusText">Checking Julia Engine...</span>
+      </div>
+
+      <select id="engineSelect" title="Select simulation execution backend" style="width: auto;">
+        <option value="auto">Engine: Auto (Julia Preferred)</option>
+        <option value="browser">Engine: Browser JS (Compare / Standalone)</option>
+      </select>
+
+      <select id="presetSelect" title="Load scientific preset configuration" style="width: auto; max-width: 245px;">
+        <option value="">Load Preset Configuration...</option>
+        <option value="paper_10layer_mix">Paper: 10-Layer Alternating Tg (82.88 nm)</option>
+        <option value="paper_2layer_barrier">Paper: Core + High-Tg Glassy Shell</option>
+        <option value="wall_exp_mid_glassy">Wall Study: Mid-Shell Glassy Barrier (6 Layers)</option>
+        <option value="gradient_wp_tg">Multi-Layer Per-Layer Wp &amp; Tg Gradient</option>
+        <option value="single_entry_plume">3D Plume: Single Surface Entry Point (-R,0,0)</option>
+        <option value="uniform_baseline">Baseline: 1-Layer Homogeneous Particle</option>
+      </select>
+
+      <button id="btnExportJl" class="btn" title="Download standalone Julia script (.jl) for current setup">Export .jl</button>
+      <button id="btnExportCsv" class="btn" title="Export simulated per-radical penetration depths as CSV">Export CSV</button>
+      <button id="btnExportJson" class="btn" title="Download JSON configuration">Save Config</button>
+      <label class="btn" title="Load JSON configuration file" style="cursor:pointer;">
+        Load Config
+        <input id="fileImportJson" type="file" accept=".json" class="hidden" />
+      </label>
+    </div>
+  </header>
+
+  <!-- Main Body -->
+  <div class="app-body">
+    <!-- Left Configuration Panel -->
+    <aside class="config-sidebar">
+      <div class="sidebar-scroll">
+
+        <!-- 0. Preset Configuration (Current Config + Saved & Built-in Presets) -->
+        <section class="config-section">
+          <div class="section-header">
+            <div class="section-title">Preset Configuration</div>
+            <span id="presetCountLabel" style="font-size:11.5px; color:var(--text-secondary);">6 Presets</span>
+          </div>
+
+          <!-- Current Active Config Summary + Save Form -->
+          <div class="current-config-box">
+            <div class="current-config-top">
+              <span class="current-config-label">Current Config</span>
+              <span id="currentConfigStatePill" class="active-pill">Active</span>
+            </div>
+            <div id="currentConfigName" class="current-config-name">Paper: 10-Layer Alternating Tg (82.88 nm)</div>
+            <div id="currentConfigSpecs" class="current-config-specs">10 Layers (R = 82.88 nm) • T_rxn = 70°C • N = 1000</div>
+
+            <div class="preset-save-row">
+              <input id="inpNewPresetName" type="text" maxlength="64" placeholder="Enter name to save current config..." />
+              <button id="btnSaveCustomPreset" class="btn btn-xs btn-primary" title="Save current configuration to presets">+ Save Config</button>
+            </div>
+          </div>
+
+          <!-- Saved & Built-in Presets List -->
+          <div id="presetListContainer" class="preset-list"></div>
+        </section>
+
+        <!-- 1. Multi-Layer Particle Configuration -->
+        <section class="config-section">
+          <div class="section-header">
+            <div class="section-title">1. Particle Layers (Radii, Tg &amp; Wp)</div>
+            <span id="layerSummaryLabel" style="font-size:11.5px; color:var(--text-secondary);">10 layers • R = 82.88 nm</span>
+          </div>
+
+          <div class="layer-toolbar">
+            <button id="btnAddLayer" class="btn btn-xs">+ Add Outer Shell</button>
+            <button id="btnToggleGen" class="btn btn-xs">Generate N Shells...</button>
+            <button id="btnAltTg" class="btn btn-xs" title="Cycle 25.4 / 45.1 / 102.1 °C across layers">Cycle Paper Tg</button>
+          </div>
+
+          <!-- Quick Shell Generator Box -->
+          <div id="genShellBox" class="gen-box hidden">
+            <div class="form-grid-3" style="margin-bottom:7px;">
+              <div class="field">
+                <label># Layers</label>
+                <input id="genCount" type="number" min="1" max="20" step="1" value="6" />
+              </div>
+              <div class="field">
+                <label>Total R (nm)</label>
+                <input id="genRadius" type="number" min="5" max="1000" step="1" value="85" />
+              </div>
+              <div class="field">
+                <label>Core R (nm)</label>
+                <input id="genCoreR" type="number" min="0" max="900" step="1" value="50" />
+              </div>
+            </div>
+            <div class="form-grid-3" style="margin-bottom:8px;">
+              <div class="field">
+                <label>Shell Spacing</label>
+                <select id="genSpacing">
+                  <option value="equal_volume">Equal Volume</option>
+                  <option value="equal_thickness">Equal Thickness</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Base Tg (°C)</label>
+                <input id="genTg" type="number" step="0.5" value="45.1" />
+              </div>
+              <div class="field">
+                <label>Init Wp</label>
+                <input id="genWp" type="number" min="0.01" max="0.999" step="0.01" value="0.80" />
+              </div>
+            </div>
+            <div style="display:flex; justify-content:flex-end; gap:6px;">
+              <button id="btnCancelGen" class="btn btn-xs">Cancel</button>
+              <button id="btnApplyGen" class="btn btn-xs btn-primary">Build Layers</button>
+            </div>
+          </div>
+
+          <!-- Batch apply helper -->
+          <div class="batch-bar">
+            <div class="field">
+              <label>Batch Set All Wp_init</label>
+              <input id="batchWpInit" type="number" min="0.0" max="0.999" step="0.01" value="0.80" />
+            </div>
+            <div class="field">
+              <label>Batch Set All Tg (°C)</label>
+              <input id="batchTg" type="number" step="0.5" value="45.1" />
+            </div>
+            <div style="display:flex; gap:4px;">
+              <button id="btnApplyBatchWp" class="btn btn-xs" title="Set wp_init on all layers">Set Wp</button>
+              <button id="btnApplyBatchTg" class="btn btn-xs" title="Set Tg on all layers">Set Tg</button>
+            </div>
+          </div>
+
+          <!-- Per-Layer Editable Table -->
+          <div class="layer-table-wrap">
+            <table class="layer-table">
+              <thead>
+                <tr>
+                  <th>Layer</th>
+                  <th>r_in → r_out (nm)</th>
+                  <th>Tg (°C)</th>
+                  <th>wp_init</th>
+                  <th>wp_end</th>
+                  <th>D_rad (nm²/s)</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="layerTableBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 2. Reaction & Polymer Kinetics -->
+        <section class="config-section">
+          <div class="section-header">
+            <div class="section-title">2. Reaction &amp; Polymer Kinetics</div>
+          </div>
+
+          <div class="form-grid-3">
+            <div class="field">
+              <label>Reaction T (°C)</label>
+              <input id="inpRxnTemp" type="number" step="1" value="70.0" />
+            </div>
+            <div class="field">
+              <label>Wp Start t (s)</label>
+              <input id="inpStartWpTime" type="number" min="0" step="1" value="0.0" />
+            </div>
+            <div class="field">
+              <label>Wp End t (s)</label>
+              <input id="inpEndWpTime" type="number" min="0.0001" step="10" value="1800.0" />
+            </div>
+          </div>
+
+          <div class="field" style="margin-top:9px;">
+            <label>Monomer Propagation Coupling</label>
+            <select id="inpPropMode">
+              <option value="local">Per-Layer Local Wp (uses radical's current layer Wp(t))</option>
+              <option value="global">Global Outer-Layer Wp (uniform legacy propagation schedule)</option>
+            </select>
+          </div>
+
+          <label class="checkbox-row">
+            <input id="inpUseFoxTg" type="checkbox" />
+            <span>Plasticize layer Tg(wp) dynamically via Fox Equation</span>
+          </label>
+
+          <details class="adv-details">
+            <summary>Advanced Monomer &amp; Arrhenius Parameters</summary>
+            <div class="form-grid-2">
+              <div class="field">
+                <label>Monomer Tg (°C)</label>
+                <input id="inpTMonomer" type="number" step="1" value="106.0" />
+              </div>
+              <div class="field">
+                <label>Monomer Mw (g/mol)</label>
+                <input id="inpMw" type="number" min="10" step="0.1" value="142.2" />
+              </div>
+              <div class="field">
+                <label>kp Pre-exp A (L/mol·s)</label>
+                <input id="inpKpA" type="number" step="10000" value="2673000" />
+              </div>
+              <div class="field">
+                <label>kp Ea (J/mol)</label>
+                <input id="inpKpEa" type="number" step="100" value="22360" />
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <!-- 3. Radical & Monte Carlo Parameters -->
+        <section class="config-section">
+          <div class="section-header">
+            <div class="section-title">3. Radical &amp; Monte Carlo Setup</div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field">
+              <label>
+                <span>Number of Radicals (N)</span>
+              </label>
+              <input id="inpNRadicals" type="number" min="1" max="50000" step="50" value="1000" />
+            </div>
+            <div class="field">
+              <label>Radical Radius (nm)</label>
+              <input id="inpRadRadius" type="number" min="0" max="20" step="0.05" value="0.75" />
+            </div>
+            <div class="field">
+              <label>Initial Chain (z-mer₀)</label>
+              <input id="inpZmerInit" type="number" min="1" max="500" step="1" value="4" />
+            </div>
+            <div class="field">
+              <label>Propagation Steps</label>
+              <input id="inpNProp" type="number" min="1" max="5000" step="1" value="30" />
+            </div>
+          </div>
+
+          <div class="form-grid-2" style="margin-top:9px;">
+            <div class="field">
+              <label>Time Step (τ) Mode</label>
+              <select id="inpTauMode">
+                <option value="fixed_steps">Fixed Step Count (T / N_steps)</option>
+                <option value="adaptive_step">Adaptive Max Step Size (nm)</option>
+              </select>
+            </div>
+            <div id="boxFixedSteps" class="field">
+              <label>Time Steps (N_steps)</label>
+              <input id="inpNSteps" type="number" min="20" max="50000" step="100" value="1000" />
+            </div>
+            <div id="boxAdaptiveStep" class="field hidden">
+              <label>Max Step Length (nm)</label>
+              <input id="inpMaxStepNm" type="number" min="0.5" max="200" step="1" value="30.0" />
+            </div>
+          </div>
+
+          <div class="form-grid-2" style="margin-top:9px;">
+            <div class="field">
+              <label>Initial Radical Location</label>
+              <select id="inpInitMode">
+                <option value="surface_random">Random on Outer Surface</option>
+                <option value="surface_point">Single Surface Point (-R, 0, 0)</option>
+                <option value="uniform_volume">Uniform Throughout Particle</option>
+                <option value="custom_radius">Custom Radial Shell r₀ (nm)</option>
+              </select>
+            </div>
+            <div id="boxCustomRadius" class="field hidden">
+              <label>Initial Radius r₀ (nm)</label>
+              <input id="inpCustomInitR" type="number" min="0" step="1" value="50.0" />
+            </div>
+            <div class="field">
+              <label>Outer Wall Boundary</label>
+              <select id="inpWallCollide">
+                <option value="random">Random Gaussian Bounce</option>
+                <option value="rand_dir">Random Isotropic Direction</option>
+                <option value="reflect">Specular Mirror Reflection</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-grid-2" style="margin-top:9px;">
+            <div class="field">
+              <label>Random Walk Step Rule</label>
+              <select id="inpEachStep">
+                <option value="random">3D Gaussian Brownian</option>
+                <option value="rand_dir">Constant RMS Speed</option>
+                <option value="ballistic">Ballistic Between Collisions</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Random Seed (0 = random)</label>
+              <input id="inpSeed" type="number" min="0" step="1" value="0" />
+            </div>
+          </div>
+        </section>
+
+      </div>
+
+      <!-- Sticky Run Footer -->
+      <div class="sidebar-footer">
+        <button id="btnRunSim" class="btn btn-primary btn-run">▶ Run Monte Carlo Simulation</button>
+      </div>
+    </aside>
+
+    <!-- Right Visualization & Results Workspace -->
+    <main class="dashboard-main">
+
+      <!-- KPI Strip -->
+      <div class="kpi-strip">
+        <div class="kpi-card">
+          <div class="kpi-label">Particle Architecture</div>
+          <div id="kpiArch" class="kpi-value">82.88 nm</div>
+          <div id="kpiArchSub" class="kpi-sub">10 Concentric Layers</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Total Reaction Time (T)</div>
+          <div id="kpiTime" class="kpi-value">—</div>
+          <div id="kpiTimeSub" class="kpi-sub">τ = —</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Median Deepest Radius</div>
+          <div id="kpiMedianDepth" class="kpi-value">—</div>
+          <div id="kpiDepthIQR" class="kpi-sub">IQR: —</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Core (Layer 1) Reach</div>
+          <div id="kpiCoreReach" class="kpi-value">—</div>
+          <div id="kpiZmerEnd" class="kpi-sub">Final z-mer: —</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Compute Performance</div>
+          <div id="kpiPerf" class="kpi-value">Ready</div>
+          <div id="kpiPerfSub" class="kpi-sub">Press Run (or Ctrl+Enter)</div>
+        </div>
+      </div>
+
+      <!-- 2x2 Scientific Visualization Grid -->
+      <div class="viz-grid">
+
+        <!-- Panel 1: 3D / 2D Interactive Particle & Trajectory Visualizer -->
+        <div class="viz-card">
+          <div class="viz-header">
+            <div>
+              <div class="viz-title">Multi-Layer Particle &amp; Radical Trajectories</div>
+              <div class="viz-subtitle">Concentric shells colored by layer state; animated 3D/2D radical paths</div>
+            </div>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <div class="segmented" id="segViewMode">
+                <button data-val="3d" class="active">3D Orbit</button>
+                <button data-val="2d">2D Slice</button>
+              </div>
+              <div class="segmented" id="segColorMode">
+                <button data-val="tg" class="active">By Tg</button>
+                <button data-val="diff">By log₁₀D</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="canvas-box tall">
+            <canvas id="particleCanvas"></canvas>
+            <div id="canvasHint" class="canvas-overlay-hint">Drag to rotate 3D • Scroll to zoom • Updates live with layer table</div>
+          </div>
+
+          <div class="playback-bar">
+            <button id="btnPlayPause" class="btn btn-xs">⏸ Pause</button>
+            <input id="frameSlider" type="range" min="0" max="100" value="100" />
+            <label style="display:flex; align-items:center; gap:4px; font-size:11.5px; color:var(--text-secondary); cursor:pointer;">
+              <input id="chkTrails" type="checkbox" checked /> Trails
+            </label>
+            <div id="timeReadout" class="time-readout">t = 0.000 s | z = 4</div>
+          </div>
+        </div>
+
+        <!-- Panel 2: Live Radial Property & Diffusivity Cliff Profile -->
+        <div class="viz-card">
+          <div class="viz-header">
+            <div>
+              <div class="viz-title">Live Radial Profile: Diffusivity, Tg &amp; Wp(r)</div>
+              <div class="viz-subtitle">Shows glassy diffusion barriers across r = 0 → R_particle prior to &amp; after reaction</div>
+            </div>
+            <div class="segmented" id="segProfileMetric">
+              <button data-val="logD" class="active">log₁₀ D_rad</button>
+              <button data-val="tg">Layer Tg (°C)</button>
+              <button data-val="wp">Layer Wp</button>
+            </div>
+          </div>
+          <div class="canvas-box tall">
+            <canvas id="profileCanvas"></canvas>
+          </div>
+          <div style="font-size:11.5px; color:var(--text-secondary); display:flex; justify-content:space-between;">
+            <span>Solid cyan: Initial state (t = 0, z = z₀) • Dashed amber: End window preview</span>
+            <span id="cliffRatioLabel">Max/Min D ratio: —</span>
+          </div>
+        </div>
+
+        <!-- Panel 3: Penetration Depth Histogram & Time Evolution -->
+        <div class="viz-card">
+          <div class="viz-header">
+            <div>
+              <div class="viz-title">Radical Penetration Depth Analysis</div>
+              <div class="viz-subtitle">Closest distance from particle center reached by N radicals</div>
+            </div>
+            <div class="segmented" id="segDepthChart">
+              <button data-val="hist" class="active">Deepest Histogram</button>
+              <button data-val="time">Depth vs Time</button>
+              <button data-val="layers">Layer Reach %</button>
+            </div>
+          </div>
+          <div class="canvas-box medium">
+            <canvas id="depthCanvas"></canvas>
+          </div>
+        </div>
+
+        <!-- Panel 4: Layer Residence Time (Dwell) & Velocity Diagnostics -->
+        <div class="viz-card">
+          <div class="viz-header">
+            <div>
+              <div class="viz-title">Residence Duration &amp; Velocity Diagnostics</div>
+              <div class="viz-subtitle">Mean radical dwell time per layer/distance &amp; RMS velocity verification</div>
+            </div>
+            <div class="segmented" id="segDiagChart">
+              <button data-val="dwell_layer" class="active">Layer Dwell (s)</button>
+              <button data-val="dwell_dist">Radial Dwell (nm)</button>
+              <button data-val="velocity">RMS Velocity</button>
+            </div>
+          </div>
+          <div class="canvas-box medium">
+            <canvas id="diagCanvas"></canvas>
+          </div>
+        </div>
+
+      </div>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="sim_fallback.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

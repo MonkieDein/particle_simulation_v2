@@ -1,0 +1,13 @@
+# Exported simulation data & local user presets
+data/
+*.csv
+*.jld
+*.jld2
+ui/saved_presets.json
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+*.swp
+*~
