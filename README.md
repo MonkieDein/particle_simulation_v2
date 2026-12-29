@@ -79,16 +79,9 @@ Want the **~20× faster multi-threaded Julia engine** (for `5,000–50,000` radi
 
 ### 1. Download the repository
 
-- **Option A — Download ZIP (no Git needed):** Click the green **`<> Code`** button at the top of [this repository](https://github.com/MonkieDein/particle_simulation_v2) → **`Download ZIP`** (or [download directly here](https://github.com/MonkieDein/particle_simulation_v2/archive/refs/heads/main.zip)), then **unzip** the folder and open it.
-- **Option B — Clone with Git:**
-  ```bash
-  git clone https://github.com/MonkieDein/particle_simulation_v2.git
-  cd particle_simulation_v2
-  ```
+[Download directly here](https://github.com/MonkieDein/particle_simulation_v2/archive/refs/heads/main.zip), then **unzip** it and open the folder.
 
 ### 2. Install Julia and the requirements
-
-Inside the downloaded `particle_simulation_v2` folder:
 
 | Platform | Command |
 |---|---|
