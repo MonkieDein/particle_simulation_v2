@@ -75,9 +75,20 @@ The key physics is that **each layer can be soft or hard**, depending on its gla
 
 👉 **[Launch the Interactive Web Demo](https://monkiedein.github.io/particle_simulation_v2/)** — runs completely in your browser via the standalone JavaScript engine (`~0.9 s` for 1,000 radicals), including custom presets, 3D orbit/2D slice views, and `.jl` / `.csv` / `.json` exports.
 
-Want the **~20× faster multi-threaded Julia engine** (for `5,000–50,000` radicals and local `saved_presets.json` syncing)? Follow Steps 1 & 2 below:
+Want the **~20× faster multi-threaded Julia engine** (for `5,000–50,000` radicals and local `saved_presets.json` syncing)? Follow Steps 1–3 below:
 
-### 1. Install Julia and the requirements
+### 1. Download the repository
+
+- **Option A — Download ZIP (no Git needed):** Click the green **`<> Code`** button at the top of [this repository](https://github.com/MonkieDein/particle_simulation_v2) → **`Download ZIP`** (or [download directly here](https://github.com/MonkieDein/particle_simulation_v2/archive/refs/heads/main.zip)), then **unzip** the folder and open it.
+- **Option B — Clone with Git:**
+  ```bash
+  git clone https://github.com/MonkieDein/particle_simulation_v2.git
+  cd particle_simulation_v2
+  ```
+
+### 2. Install Julia and the requirements
+
+Inside the downloaded `particle_simulation_v2` folder:
 
 | Platform | Command |
 |---|---|
@@ -87,7 +98,7 @@ Want the **~20× faster multi-threaded Julia engine** (for `5,000–50,000` radi
 
 The installer activates [`Project.toml`](Project.toml), precompiles the required standard-library packages (including `Statistics` and `DelimitedFiles` for Julia 1.11+), and runs a quick smoke test against the 3D kernel.
 
-### 2. Launch the UI
+### 3. Launch the UI
 
 | Platform | Command |
 |---|---|
