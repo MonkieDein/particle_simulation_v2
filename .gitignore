@@ -1,4 +1,5 @@
-# Exported simulation data & local user presets
+# Exported simulation data, local Julia manifest & local user presets
+Manifest.toml
 data/
 *.csv
 *.jld
