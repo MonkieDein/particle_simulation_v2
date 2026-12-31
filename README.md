@@ -7,6 +7,7 @@
 A 3D Monte Carlo reaction–diffusion simulator with an interactive Web UI, a multi-threaded Julia engine, and a browser fallback engine that runs with nothing installed.
 
 [![Launch Live Demo](https://img.shields.io/badge/%F0%9F%9A%80_Launch_Live_Web_Demo-Try_in_Browser-0ea5e9?style=for-the-badge)](https://monkiedein.github.io/particle_simulation_v2/)
+[![Read Paper on arXiv](https://img.shields.io/badge/%F0%9F%93%84_Read_the_Paper-arXiv%3A2612.47145-b31b1b?style=for-the-badge)](https://arxiv.org/abs/2612.47145)
 
 ![Julia](https://img.shields.io/badge/Julia-1.8%2B-9558B2?logo=julia&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/third--party%20packages-0-10b981)
@@ -35,6 +36,7 @@ A 3D Monte Carlo reaction–diffusion simulator with an interactive Web UI, a mu
 - [Built-in presets & 3 quick experiments](#-built-in-presets--3-quick-experiments)
 - [Scripting without the UI](#-scripting-without-the-ui)
 - [Repository structure](#-repository-structure)
+- [Citation](#-citation)
 - [FAQ & troubleshooting](#-faq--troubleshooting)
 
 ---
@@ -530,6 +532,24 @@ flowchart LR
     A -.->|"no server? automatic fallback"| J["sim_fallback.js"]
     A <-->|"GET/POST /api/presets"| P[("ui/saved_presets.json")]
     A <--> L[("browser localStorage")]
+```
+
+---
+
+## 📖 Citation
+
+If you use this simulator in your research, please cite our paper: **[arXiv:2612.47145](https://arxiv.org/abs/2612.47145)**.
+
+```bibtex
+@misc{hau2026particle,
+  title         = {High-Performance 3D Monte Carlo Reaction--Diffusion Simulation of Oligomeric Radicals in Multi-Layer Concentric Polymer Latex Particles},
+  author        = {Jia Lin Hau},
+  year          = {2026},
+  eprint        = {2612.47145},
+  archivePrefix = {arXiv},
+  primaryClass  = {cond-mat.soft},
+  url           = {https://arxiv.org/abs/2612.47145}
+}
 ```
 
 ---
