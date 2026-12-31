@@ -541,14 +541,14 @@ flowchart LR
 If you use this simulator in your research, please cite our paper: **[arXiv:2612.47145](https://arxiv.org/abs/2612.47145)**.
 
 ```bibtex
-@misc{hau2026particle,
-  title         = {High-Performance 3D Monte Carlo Reaction--Diffusion Simulation of Oligomeric Radicals in Multi-Layer Concentric Polymer Latex Particles},
-  author        = {Jia Lin Hau},
-  year          = {2026},
-  eprint        = {2612.47145},
-  archivePrefix = {arXiv},
-  primaryClass  = {cond-mat.soft},
-  url           = {https://arxiv.org/abs/2612.47145}
+@misc{hau2026highperformance3dmontecarlo,
+  title={High-Performance 3D Monte Carlo Reaction-Diffusion Simulation of Oligomeric Radicals in Multi-Layer Concentric Polymer Latex Particles}, 
+  author={Jia Lin Hau},
+  year={2026},
+  eprint={2612.47145},
+  archivePrefix={arXiv},
+  primaryClass={cs.CE},
+  url={https://arxiv.org/abs/2612.47145}, 
 }
 ```
 
